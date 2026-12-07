@@ -6,6 +6,7 @@ export interface SystemPromptContext {
 	now?: Date;
 	includeProjectInstructions?: boolean;
 	connectedMcpServers?: Array<{ name: string; toolCount: number }>;
+	availableSkills?: Array<{ name: string; description: string }>;
 }
 
 const MAX_PROJECT_INSTRUCTIONS_CHARS = 4_000;
@@ -65,6 +66,15 @@ export function buildSystemPrompt(context: SystemPromptContext = {}): string {
 			.join(', ');
 		sections.push(
 			`Connected MCP Connectors: ${list}. External connector tools are prefixed with \`mcp__<server>__<tool>\`.`,
+		);
+	}
+
+	if (context.availableSkills && context.availableSkills.length > 0) {
+		const lines = context.availableSkills
+			.slice(0, 25)
+			.map((s) => `- ${s.name}: ${s.description.slice(0, 120)}`);
+		sections.push(
+			`Available Skills (call \`load_skill\` with the skill name when relevant to the user's task):\n${lines.join('\n')}`,
 		);
 	}
 

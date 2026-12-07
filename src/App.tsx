@@ -34,6 +34,12 @@ import { checkForUpdate } from './updater/index.js';
 import { appendPromptHistory, loadPromptHistory } from './storage/promptHistory.js';
 import { loadSession, saveSession } from './storage/sessions.js';
 import { McpManager, type McpServerStatus } from './mcp/manager.js';
+import {
+	discoverSkills,
+	GLOBAL_SKILLS_DIR,
+	scaffoldSkill,
+	type SkillInfo,
+} from './skills/index.js';
 import { ResponseView } from './components/ResponseView.js';
 import { PromptInput } from './components/PromptInput.js';
 import { ConfigWizard } from './components/ConfigWizard.js';
@@ -91,6 +97,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 	const [pendingPermission, setPendingPermission] = useState<PendingPermission | null>(null);
 	const [updateNotice, setUpdateNotice] = useState<string | null>(null);
 	const [mcpStatuses, setMcpStatuses] = useState<McpServerStatus[]>([]);
+	const [skills, setSkills] = useState<SkillInfo[]>(() => discoverSkills({ cwd }));
 
 	const abortRef = useRef<AbortController | null>(null);
 
@@ -232,7 +239,11 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 			setPromptHistory((prev) => appendPromptHistory(trimmed, prev));
 			setCurrentPrompt('');
 
-			// --- Slash commands ---
+			// --- Slash commands & /<skill> invocation ---
+			let promptToSend = trimmed;
+			let displayPrompt = trimmed;
+			let activatedSkillNotice: string | null = null;
+
 			const cmd = parseSlashCommand(trimmed);
 			if (cmd !== null) {
 				switch (cmd.kind) {
@@ -343,6 +354,54 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 							return;
 						}
 						setStatus('managing-mcp');
+						return;
+					}
+
+					case 'skills': {
+						if (cmd.action === 'reload') {
+							const refreshed = discoverSkills({ cwd });
+							setSkills(refreshed);
+							appendNotice(
+								trimmed,
+								`Reloaded skills: found ${refreshed.length} skill${refreshed.length === 1 ? '' : 's'}.`,
+							);
+							return;
+						}
+						if (cmd.action === 'create') {
+							if (!cmd.name) {
+								appendNotice(trimmed, 'Usage: `/skills create <skill-name>`');
+								return;
+							}
+							try {
+								const created = scaffoldSkill(cmd.name);
+								const refreshed = discoverSkills({ cwd });
+								setSkills(refreshed);
+								appendNotice(
+									trimmed,
+									`Created skill "${created.name}" at ${created.filePath}\nEdit that SKILL.md file, then invoke it with \`/${created.name}\`.`,
+								);
+							} catch (err) {
+								appendNotice(trimmed, `⚠ ${formatAgentError(err)}`);
+							}
+							return;
+						}
+						if (skills.length === 0) {
+							appendNotice(
+								trimmed,
+								`No skills found yet.\n` +
+									`Create one with \`/skills create <name>\` or add SKILL.md files under:\n` +
+									`- ${GLOBAL_SKILLS_DIR}\\<name>\\SKILL.md\n` +
+									`- ${cwd}\\.astra\\skills\\<name>\\SKILL.md`,
+							);
+							return;
+						}
+						const lines = skills.map(
+							(s) => `- /${s.name} [${s.scope}] — ${s.description}`,
+						);
+						appendNotice(
+							trimmed,
+							`Installed Skills (${skills.length}):\n${lines.join('\n')}\n\nInvoke any skill with \`/<name> [instructions]\` or create a new one with \`/skills create <name>\`.`,
+						);
 						return;
 					}
 
@@ -484,21 +543,40 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 						return;
 					}
 
-					case 'unknown':
+					case 'unknown': {
+						const skillName = cmd.raw.slice(1).toLowerCase();
+						const matchedSkill = skills.find((s) => s.name === skillName);
+						if (matchedSkill) {
+							displayPrompt = trimmed;
+							activatedSkillNotice = `Loaded skill "/${matchedSkill.name}" (${matchedSkill.scope})`;
+							promptToSend =
+								`[Activated Skill: ${matchedSkill.name}]\n` +
+								`Follow the instructions in this skill carefully:\n\n` +
+								`${matchedSkill.body}\n\n` +
+								(cmd.args
+									? `User request: ${cmd.args}`
+									: 'Proceed with this skill for the current workspace.');
+							break;
+						}
 						appendNotice(
 							trimmed,
-							`Unknown command "${cmd.raw}". Type /help to see available commands.`,
+							`Unknown command "${cmd.raw}". Type \`/\` to browse commands and skills, or run /help.`,
 						);
 						return;
+					}
 				}
 			}
 
-			// --- Normal agent prompt ---
+			// --- Normal agent prompt (or activated /<skill>) ---
 			setStatus('running');
-			setActivePrompt(trimmed);
+			setActivePrompt(displayPrompt);
 			setActivity({ phase: 'connecting', step: 1 });
 			setRunStartedAt(Date.now());
-			setLiveTurn([]);
+			setLiveTurn(
+				activatedSkillNotice
+					? [{ type: 'notice', message: activatedSkillNotice }]
+					: [],
+			);
 
 			let active;
 			try {
@@ -561,7 +639,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 
 				const output = await agent.run(
 					{
-						prompt: trimmed,
+						prompt: promptToSend,
 						conversationHistory: workingHistory,
 						compactedSummary: workingSummary,
 					},
@@ -569,6 +647,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 						model: active.model,
 						providerOptions: effortMapping.providerOptions,
 						mcp: mcpManager,
+						skills,
 						cwd,
 						signal: controller.signal,
 						onPermissionRequest: requestPermission,
@@ -587,9 +666,11 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 
 				const newTurn: ConversationTurn = {
 					id: crypto.randomUUID(),
-					userPrompt: trimmed,
+					userPrompt: displayPrompt,
 					agentResponse: output.response,
-					segments: output.segments,
+					segments: activatedSkillNotice
+						? [{ type: 'notice', message: activatedSkillNotice }, ...output.segments]
+						: output.segments,
 					usage: output.usage,
 					durationMs: output.durationMs,
 					timestamp: new Date(),
@@ -638,6 +719,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 			modelSummary,
 			effort,
 			mcpStatuses,
+			skills,
 			cwd,
 			stdout,
 			appendNotice,
@@ -678,6 +760,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 						value={currentPrompt}
 						isDisabled={status === 'running'}
 						promptHistory={promptHistory}
+						skills={skills}
 						onChange={setCurrentPrompt}
 						onSubmit={handleSubmit}
 					/>

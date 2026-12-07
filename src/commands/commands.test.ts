@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'vitest';
-import { parseSlashCommand } from './index.js';
+import { filterSlashSuggestions, parseSlashCommand } from './index.js';
+import type { SkillInfo } from '../skills/index.js';
 
 describe('parseSlashCommand', () => {
 	test('returns null for normal prompts', () => {
@@ -20,6 +21,13 @@ describe('parseSlashCommand', () => {
 		expect(parseSlashCommand('/connectors')).toEqual({ kind: 'mcp' });
 		expect(parseSlashCommand('/mcp list')).toEqual({ kind: 'mcp', action: 'list' });
 		expect(parseSlashCommand('/mcp reload')).toEqual({ kind: 'mcp', action: 'reload' });
+		expect(parseSlashCommand('/skills')).toEqual({ kind: 'skills', action: 'list' });
+		expect(parseSlashCommand('/skills reload')).toEqual({ kind: 'skills', action: 'reload' });
+		expect(parseSlashCommand('/skills create code-review')).toEqual({
+			kind: 'skills',
+			action: 'create',
+			name: 'code-review',
+		});
 		expect(parseSlashCommand('/resume')).toEqual({ kind: 'resume' });
 		expect(parseSlashCommand('/sessions')).toEqual({ kind: 'resume' });
 		expect(parseSlashCommand('/new')).toEqual({ kind: 'new' });
@@ -34,6 +42,36 @@ describe('parseSlashCommand', () => {
 		expect(parseSlashCommand('/permissions reset')).toEqual({ kind: 'permissions', reset: true });
 		expect(parseSlashCommand('/update')).toEqual({ kind: 'update' });
 		expect(parseSlashCommand('/exit')).toEqual({ kind: 'exit' });
-		expect(parseSlashCommand('/unknown-cmd')).toEqual({ kind: 'unknown', raw: '/unknown-cmd' });
+		expect(parseSlashCommand('/unknown-cmd')).toEqual({
+			kind: 'unknown',
+			raw: '/unknown-cmd',
+			args: '',
+		});
+		expect(parseSlashCommand('/code-review check auth.ts')).toEqual({
+			kind: 'unknown',
+			raw: '/code-review',
+			args: 'check auth.ts',
+		});
+	});
+
+	test('filterSlashSuggestions returns built-in commands and installed skills ranked by prefix', () => {
+		const skills: SkillInfo[] = [
+			{
+				name: 'code-review',
+				description: 'Review staged diffs',
+				body: 'Run git diff',
+				filePath: '/tmp/SKILL.md',
+				scope: 'project',
+			},
+		];
+
+		const all = filterSlashSuggestions('/', skills);
+		expect(all.some((s) => s.command === '/config')).toBe(true);
+		expect(all.some((s) => s.command === '/code-review' && s.kind === 'skill')).toBe(true);
+
+		const co = filterSlashSuggestions('/co', skills);
+		expect(co.map((s) => s.command)).toEqual(
+			expect.arrayContaining(['/config', '/compact', '/code-review']),
+		);
 	});
 });

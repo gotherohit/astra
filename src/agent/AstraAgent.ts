@@ -19,6 +19,7 @@ import { buildBoundedMessages, truncateForModel } from './context.js';
 import type { StreamProviderOptions } from './effort.js';
 import { isUnsupportedProviderOptionError } from './errors.js';
 import type { McpManager } from '../mcp/manager.js';
+import type { SkillInfo } from '../skills/index.js';
 
 export interface RunOptions {
 	model: LanguageModel;
@@ -28,6 +29,7 @@ export interface RunOptions {
 	onPermissionRequest?: PermissionPromptHandler;
 	providerOptions?: StreamProviderOptions;
 	mcp?: McpManager;
+	skills?: SkillInfo[];
 	cwd?: string;
 	signal?: AbortSignal;
 	system?: string;
@@ -182,8 +184,13 @@ export class AstraAgent {
 			?.getStatuses()
 			.filter((s) => s.state === 'connected' && s.toolCount > 0)
 			.map((s) => ({ name: s.name, toolCount: s.toolCount }));
+		const availableSkills = options.skills?.map((s) => ({
+			name: s.name,
+			description: s.description,
+		}));
 		const systemPrompt =
-			options.system ?? buildSystemPrompt({ cwd, connectedMcpServers });
+			options.system ??
+			buildSystemPrompt({ cwd, connectedMcpServers, availableSkills });
 
 		const messages = buildBoundedMessages(input.conversationHistory, input.prompt, {
 			compactedSummary: input.compactedSummary,

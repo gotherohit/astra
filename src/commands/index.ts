@@ -1,9 +1,12 @@
+import type { SkillInfo } from '../skills/index.js';
+
 export type SlashCommand =
 	| { kind: 'help' }
 	| { kind: 'config' }
 	| { kind: 'model'; modelId?: string }
 	| { kind: 'effort'; level?: string }
 	| { kind: 'mcp'; action?: 'list' | 'reload' }
+	| { kind: 'skills'; action: 'list' | 'reload' | 'create'; name?: string }
 	| { kind: 'resume' }
 	| { kind: 'new' }
 	| { kind: 'clear' }
@@ -12,7 +15,141 @@ export type SlashCommand =
 	| { kind: 'permissions'; reset: boolean }
 	| { kind: 'update' }
 	| { kind: 'exit' }
-	| { kind: 'unknown'; raw: string };
+	| { kind: 'unknown'; raw: string; args: string };
+
+export interface SlashSuggestion {
+	command: string;
+	usage: string;
+	description: string;
+	kind: 'command' | 'skill';
+	scope?: SkillInfo['scope'];
+}
+
+export const COMMAND_CATALOG: readonly SlashSuggestion[] = [
+	{
+		command: '/config',
+		usage: '/config',
+		description: 'Configure provider, model, and API key',
+		kind: 'command',
+	},
+	{
+		command: '/model',
+		usage: '/model [model-id]',
+		description: 'Switch model or add a custom model ID immediately',
+		kind: 'command',
+	},
+	{
+		command: '/effort',
+		usage: '/effort [level]',
+		description: 'Set reasoning effort: auto | low | medium | high',
+		kind: 'command',
+	},
+	{
+		command: '/mcp',
+		usage: '/mcp [list|reload]',
+		description: 'Manage local (stdio) & HTTP/HTTPS MCP connectors',
+		kind: 'command',
+	},
+	{
+		command: '/skills',
+		usage: '/skills [create <name>|reload]',
+		description: 'List, create, or reload SKILL.md agent skills',
+		kind: 'command',
+	},
+	{
+		command: '/resume',
+		usage: '/resume',
+		description: 'Pick and resume a saved session in this folder',
+		kind: 'command',
+	},
+	{
+		command: '/new',
+		usage: '/new',
+		description: 'Start a fresh session (keeps prior session saved)',
+		kind: 'command',
+	},
+	{
+		command: '/compact',
+		usage: '/compact [focus]',
+		description: 'Compact older turns into structured working memory',
+		kind: 'command',
+	},
+	{
+		command: '/usage',
+		usage: '/usage',
+		description: 'Show session token usage and turn count',
+		kind: 'command',
+	},
+	{
+		command: '/permissions',
+		usage: '/permissions [reset]',
+		description: 'View or clear session-approved tools',
+		kind: 'command',
+	},
+	{
+		command: '/update',
+		usage: '/update',
+		description: 'Check npm for a newer version of Astra',
+		kind: 'command',
+	},
+	{
+		command: '/clear',
+		usage: '/clear',
+		description: 'Clear screen and start a fresh session',
+		kind: 'command',
+	},
+	{
+		command: '/help',
+		usage: '/help',
+		description: 'Show all commands and keyboard shortcuts',
+		kind: 'command',
+	},
+	{
+		command: '/exit',
+		usage: '/exit',
+		description: 'Exit Astra cleanly',
+		kind: 'command',
+	},
+];
+
+/**
+ * Filters built-in commands + installed skills matching a slash query (e.g. "/", "/m", "/rev").
+ * Prefix matches are ranked ahead of substring matches.
+ */
+export function filterSlashSuggestions(
+	input: string,
+	skills: readonly SkillInfo[] = [],
+): SlashSuggestion[] {
+	const trimmed = input.trim().toLowerCase();
+	if (!trimmed.startsWith('/')) return [];
+	const query = trimmed.slice(1);
+
+	const skillItems: SlashSuggestion[] = skills.map((s) => ({
+		command: `/${s.name}`,
+		usage: `/${s.name} [prompt]`,
+		description: s.description,
+		kind: 'skill',
+		scope: s.scope,
+	}));
+
+	const all = [...COMMAND_CATALOG, ...skillItems];
+	if (query === '') return all;
+
+	const prefixMatches: SlashSuggestion[] = [];
+	const substringMatches: SlashSuggestion[] = [];
+
+	for (const item of all) {
+		const name = item.command.slice(1).toLowerCase();
+		const desc = item.description.toLowerCase();
+		if (name.startsWith(query)) {
+			prefixMatches.push(item);
+		} else if (name.includes(query) || desc.includes(query)) {
+			substringMatches.push(item);
+		}
+	}
+
+	return [...prefixMatches, ...substringMatches];
+}
 
 export function parseSlashCommand(input: string): SlashCommand | null {
 	const trimmed = input.trim();
@@ -39,6 +176,17 @@ export function parseSlashCommand(input: string): SlashCommand | null {
 			if (sub === 'reload') return { kind: 'mcp', action: 'reload' };
 			return { kind: 'mcp' };
 		}
+		case '/skills':
+		case '/skill': {
+			const subParts = rest.split(/\s+/).filter(Boolean);
+			const sub = (subParts[0] ?? '').toLowerCase();
+			if (sub === 'reload') return { kind: 'skills', action: 'reload' };
+			if (sub === 'create' || sub === 'new') {
+				const name = subParts.slice(1).join('-').trim();
+				return { kind: 'skills', action: 'create', ...(name ? { name } : {}) };
+			}
+			return { kind: 'skills', action: 'list' };
+		}
 		case '/resume':
 		case '/sessions':
 		case '/history':
@@ -60,28 +208,22 @@ export function parseSlashCommand(input: string): SlashCommand | null {
 		case '/quit':
 			return { kind: 'exit' };
 		default:
-			return { kind: 'unknown', raw: cmd };
+			return { kind: 'unknown', raw: cmd, args: rest };
 	}
 }
 
 export const HELP_TEXT = [
 	'Available commands:',
-	'  /config              Configure provider, model, and API key',
-	'  /model [model-id]    Switch model or add a custom model ID immediately',
-	'  /effort [level]      Set reasoning effort: auto | low | medium | high (where supported)',
-	'  /mcp [list|reload]   Manage local (stdio) & HTTP/HTTPS MCP connectors',
-	'  /resume              Resume a saved session in this folder (alias: /sessions)',
-	'  /new                 Start a fresh session (keeps prior session saved)',
-	'  /compact [focus]     Compact older turns into structured working memory',
-	'  /usage               Show session token usage and turn count',
-	'  /permissions [reset] View or clear session-approved tools',
-	'  /update              Check npm for a newer version of Astra',
-	'  /clear               Clear screen and start a fresh session',
-	'  /help                Show this help message',
-	'  /exit                Exit Astra',
+	...COMMAND_CATALOG.map((c) => `  ${c.usage.padEnd(32)} ${c.description}`),
+	'',
+	'Skills:',
+	'  Type `/` to browse commands and installed skills interactively.',
+	'  Invoke any skill directly via `/<skill-name> [instructions]`.',
 	'',
 	'Shortcuts:',
-	'  Esc                  Cancel active generation or close dialog',
-	'  Up / Down            Cycle through saved prompt history',
+	'  /                    Open live command & skill menu',
+	'  Up / Down            Navigate menu (when typing /) or cycle prompt history',
+	'  Tab                  Autocomplete selected command or skill',
+	'  Esc                  Cancel active generation or close menu/dialog',
 	'  Ctrl+C               Exit Astra',
 ].join('\n');

@@ -7,6 +7,7 @@ import { writeTool } from './write.js';
 import { editTool } from './edit.js';
 import { bashTool } from './bash.js';
 import { webFetchTool } from './webFetch.js';
+import { loadSkillTool } from './loadSkill.js';
 
 export interface ToolContext {
 	cwd: string;
@@ -32,6 +33,7 @@ export const toolRegistry: Record<string, AstraTool<any>> = {
 	[editTool.name]: editTool,
 	[bashTool.name]: bashTool,
 	[webFetchTool.name]: webFetchTool,
+	[loadSkillTool.name]: loadSkillTool,
 };
 
 export function getTool(name: string): AstraTool<any> | undefined {

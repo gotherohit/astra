@@ -20,6 +20,10 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - Supports **local stdio MCP servers** (`command`, `args`, `env`) and **local/remote HTTP & HTTPS MCP connectors** (modern Streamable HTTP with automatic SSE fallback + Bearer/`${ENV_VAR}` headers).
   - Standard `mcpServers` JSON format in `~/.astra/mcp.json` (global) and `<workspace>/.astra/mcp.json` (project-scoped overrides).
   - Manage, add, enable/disable, or reload connectors interactively with `/mcp` — all MCP tools run through Astra's permission prompt and work across every LLM provider.
+- **Agent Skills (`SKILL.md`) & Interactive `/` Command Palette**
+  - Discovers `SKILL.md` skills from `~/.astra/skills/`, `~/.agents/skills/`, and `<workspace>/.astra/skills/` (compatible with Claude Code / Agent Skills format).
+  - Typing `/` opens a live filterable command & skill dropdown (`↑/↓` navigate, `Tab` autocomplete, `Enter` run, `Esc` dismiss).
+  - Invoke skills directly via `/<skill-name> [instructions]`, let Astra load them progressively via `load_skill`, or scaffold new skills with `/skills create <name>`.
 - **Permission & Safety Gate**
   - Interactive approval prompts (**Allow once**, **Allow for this session**, **Deny**) for mutating/network tools and out-of-workspace file access.
   - Escalates destructive shell commands and out-of-workspace writes to high risk (never auto-approved by session allow).
@@ -102,6 +106,8 @@ astra --help          # Show CLI help
 | `/model [model-id]` | Switch models or add/save any custom model ID immediately |
 | `/effort [level]` | Set reasoning effort (`auto`, `low`, `medium`, `high`) on supported providers |
 | `/mcp [list\|reload]` | Manage local (stdio) & HTTP/HTTPS MCP connectors (alias: `/connectors`) |
+| `/skills [create <name>\|reload]` | List, create, or reload `SKILL.md` agent skills |
+| `/<skill-name> [prompt]` | Run any installed skill directly |
 | `/resume` | Pick and resume any saved session in the current folder (alias: `/sessions`) |
 | `/new` | Start a fresh session while keeping prior sessions saved |
 | `/compact [focus]` | Compact older turns into structured working memory (keeps recent turns) |
