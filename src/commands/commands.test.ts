@@ -1,0 +1,25 @@
+import { describe, test, expect } from 'vitest';
+import { parseSlashCommand } from './index.js';
+
+describe('parseSlashCommand', () => {
+	test('returns null for normal prompts', () => {
+		expect(parseSlashCommand('hello world')).toBeNull();
+	});
+
+	test('parses built-in commands and arguments', () => {
+		expect(parseSlashCommand('/help')).toEqual({ kind: 'help' });
+		expect(parseSlashCommand('/config')).toEqual({ kind: 'config' });
+		expect(parseSlashCommand('/model')).toEqual({ kind: 'model' });
+		expect(parseSlashCommand('/model gpt-5.6-custom')).toEqual({
+			kind: 'model',
+			modelId: 'gpt-5.6-custom',
+		});
+		expect(parseSlashCommand('/clear')).toEqual({ kind: 'clear' });
+		expect(parseSlashCommand('/compact')).toEqual({ kind: 'compact' });
+		expect(parseSlashCommand('/usage')).toEqual({ kind: 'usage' });
+		expect(parseSlashCommand('/permissions')).toEqual({ kind: 'permissions', reset: false });
+		expect(parseSlashCommand('/permissions reset')).toEqual({ kind: 'permissions', reset: true });
+		expect(parseSlashCommand('/exit')).toEqual({ kind: 'exit' });
+		expect(parseSlashCommand('/unknown-cmd')).toEqual({ kind: 'unknown', raw: '/unknown-cmd' });
+	});
+});

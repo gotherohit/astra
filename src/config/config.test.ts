@@ -4,7 +4,13 @@ import { join } from 'node:path';
 // tmpdir() os temp folder eg: ~/AppData/Local/Temp
 // safe space to have test files
 import { tmpdir } from 'node:os';
-import { loadConfig, saveConfig, type AstraConfig } from './config.js';
+import {
+	loadConfig,
+	saveConfig,
+	getAvailableModels,
+	setProviderModel,
+	type AstraConfig,
+} from './config.js';
 
 const TEST_FILE = join(tmpdir(), 'astra-test-config.json');
 
@@ -48,6 +54,43 @@ describe('config', () => {
 		// The "as unknown as AstraConfig" pattern mean we are asking TypeScript to trust that this is AstraConfig type even though it is not
 		saveConfig({junk: true} as unknown as AstraConfig, TEST_FILE)
 		expect(loadConfig(TEST_FILE).providers).toEqual({});
-	})
+	});
+
+	test('merges curated registry models with user customModels without duplicates', () => {
+		const merged = getAvailableModels(['gpt-5.5', 'gpt-5.4'], {
+			authSelected: 'apiKey',
+			credentialStorage: 'plain',
+			selectedModel: 'gpt-5.6-preview',
+			customModels: ['gpt-5.4', 'gpt-5.6-preview'],
+			extraAuthConfig: {},
+		});
+		expect(merged).toEqual(['gpt-5.5', 'gpt-5.4', 'gpt-5.6-preview']);
+	});
+
+	test('setProviderModel switches model and persists customModels locally', () => {
+		saveConfig(
+			{
+				version: '1',
+				activeProvider: 'openai',
+				providers: {
+					openai: {
+						authSelected: 'apiKey',
+						credentialStorage: 'plain',
+						selectedModel: 'gpt-5.5',
+						extraAuthConfig: {},
+					},
+				},
+			},
+			TEST_FILE,
+		);
+
+		setProviderModel('openai', 'gpt-5.6-custom', {
+			saveAsCustom: true,
+			file: TEST_FILE,
+		});
+		const updated = loadConfig(TEST_FILE);
+		expect(updated.providers['openai']?.selectedModel).toBe('gpt-5.6-custom');
+		expect(updated.providers['openai']?.customModels).toEqual(['gpt-5.6-custom']);
+	});
 
 });

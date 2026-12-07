@@ -1,0 +1,157 @@
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import type { LanguageModel } from 'ai';
+
+const streamTextMock = vi.fn();
+
+vi.mock('ai', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('ai')>();
+	return {
+		...actual,
+		streamText: (...args: unknown[]) => streamTextMock(...args),
+	};
+});
+
+import { AstraAgent } from './AstraAgent.js';
+
+function makeStreamResult(opts: {
+	chunks: string[];
+	toolCalls?: Array<{ toolCallId: string; toolName: string; input: unknown }>;
+	inputTokens?: number;
+	outputTokens?: number;
+}) {
+	async function* textStream() {
+		for (const c of opts.chunks) {
+			yield c;
+		}
+	}
+	const inputTokens = opts.inputTokens ?? 10;
+	const outputTokens = opts.outputTokens ?? 5;
+	return {
+		textStream: textStream(),
+		toolCalls: Promise.resolve(opts.toolCalls ?? []),
+		usage: Promise.resolve({
+			inputTokens,
+			outputTokens,
+			totalTokens: inputTokens + outputTokens,
+		}),
+		responseMessages: Promise.resolve([
+			{ role: 'assistant', content: opts.chunks.join('') },
+		]),
+	};
+}
+
+describe('AstraAgent', () => {
+	let workdir: string;
+	const fakeModel = {} as LanguageModel;
+
+	beforeEach(() => {
+		streamTextMock.mockReset();
+		workdir = mkdtempSync(join(tmpdir(), 'astra-agent-test-'));
+		writeFileSync(join(workdir, 'a.txt'), 'hello from a', 'utf-8');
+	});
+
+	afterEach(() => {
+		rmSync(workdir, { recursive: true, force: true });
+	});
+
+	test('runs tool loop, aggregates usage, and preserves segments', async () => {
+		streamTextMock
+			.mockReturnValueOnce(
+				makeStreamResult({
+					chunks: ['Checking file...'],
+					toolCalls: [{ toolCallId: 'c1', toolName: 'read', input: { filePath: 'a.txt' } }],
+					inputTokens: 20,
+					outputTokens: 10,
+				}),
+			)
+			.mockReturnValueOnce(
+				makeStreamResult({
+					chunks: ['It says ', 'hello from a.'],
+					toolCalls: [],
+					inputTokens: 40,
+					outputTokens: 15,
+				}),
+			);
+
+		const agent = new AstraAgent();
+		let streamed = '';
+		const output = await agent.run(
+			{ prompt: 'read a.txt', conversationHistory: [] },
+			{
+				model: fakeModel,
+				cwd: workdir,
+				onToken: (d) => {
+					streamed += d;
+				},
+			},
+		);
+
+		expect(output.response).toBe('It says hello from a.');
+		expect(streamed).toBe('Checking file...It says hello from a.');
+		expect(output.usage?.totalTokens).toBe(85);
+		expect(output.segments.some((s) => s.type === 'tool-call' && s.toolName === 'read')).toBe(true);
+		expect(output.segments.some((s) => s.type === 'tool-result' && s.output.includes('hello from a'))).toBe(true);
+	});
+
+	test('enforces permission denial before running mutating tools', async () => {
+		streamTextMock
+			.mockReturnValueOnce(
+				makeStreamResult({
+					chunks: [],
+					toolCalls: [
+						{
+							toolCallId: 'w1',
+							toolName: 'write',
+							input: { filePath: 'blocked.txt', content: 'nope' },
+						},
+					],
+				}),
+			)
+			.mockReturnValueOnce(
+				makeStreamResult({
+					chunks: ['Understood, I did not write the file.'],
+					toolCalls: [],
+				}),
+			);
+
+		const agent = new AstraAgent();
+		const onPermissionRequest = vi.fn().mockResolvedValue('deny');
+
+		const output = await agent.run(
+			{ prompt: 'create blocked.txt', conversationHistory: [] },
+			{
+				model: fakeModel,
+				cwd: workdir,
+				onToken: () => {},
+				onPermissionRequest,
+			},
+		);
+
+		expect(onPermissionRequest).toHaveBeenCalledTimes(1);
+		expect(existsSync(join(workdir, 'blocked.txt'))).toBe(false);
+		expect(output.response).toBe('Understood, I did not write the file.');
+	});
+
+	test('handles AbortSignal cancellation cleanly', async () => {
+		const controller = new AbortController();
+		controller.abort();
+
+		const agent = new AstraAgent();
+		const output = await agent.run(
+			{ prompt: 'hello', conversationHistory: [] },
+			{
+				model: fakeModel,
+				cwd: workdir,
+				signal: controller.signal,
+				onToken: () => {},
+			},
+		);
+
+		expect(output.aborted).toBe(true);
+		expect(output.response).toContain('Cancelled');
+		expect(streamTextMock).not.toHaveBeenCalled();
+	});
+});

@@ -19,6 +19,7 @@ const ProviderConfigSchema = z.object({
 	authSelected: AuthMethodSchema,
 	credentialStorage: CredentialStorageSchema,
 	selectedModel: z.string(),
+	customModels: z.array(z.string()).optional(),
 	extraAuthConfig: z.record(z.string(), z.unknown()),
 });
 
@@ -87,4 +88,60 @@ export function saveConfig(config: AstraConfig, file: string=CONFIG_FILE): void 
 function resetToDefault(file: string): AstraConfig {
 	saveConfig(DEFAULT_CONFIG, file);
 	return DEFAULT_CONFIG;
+}
+
+/**
+ * Returns deduplicated list of models: curated registry models followed by any
+ * user-added custom models saved in local config.
+ */
+export function getAvailableModels(
+	registryModels: string[],
+	providerConfig?: ProviderConfig,
+): string[] {
+	const seen = new Set<string>();
+	const result: string[] = [];
+	for (const m of registryModels) {
+		if (m !== '' && !seen.has(m)) {
+			seen.add(m);
+			result.push(m);
+		}
+	}
+	for (const m of providerConfig?.customModels ?? []) {
+		if (m !== '' && !seen.has(m)) {
+			seen.add(m);
+			result.push(m);
+		}
+	}
+	return result;
+}
+
+/**
+ * Switches the selected model for a configured provider and optionally records it
+ * under `customModels` so user-added models persist across sessions without needing
+ * an online registry update.
+ */
+export function setProviderModel(
+	providerId: string,
+	modelId: string,
+	options: { saveAsCustom?: boolean; file?: string } = {},
+): AstraConfig {
+	const trimmed = modelId.trim();
+	if (trimmed === '') {
+		throw new Error('Model ID cannot be empty.');
+	}
+	const file = options.file ?? CONFIG_FILE;
+	const config = loadConfig(file);
+	const pc = config.providers[providerId];
+	if (pc === undefined) {
+		throw new Error(`Provider "${providerId}" is not configured. Run /config first.`);
+	}
+	pc.selectedModel = trimmed;
+	if (options.saveAsCustom) {
+		const existing = pc.customModels ?? [];
+		if (!existing.includes(trimmed)) {
+			pc.customModels = [...existing, trimmed];
+		}
+	}
+	saveConfig(config, file);
+	return config;
 }

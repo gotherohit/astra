@@ -33,7 +33,10 @@ export async function buildActiveModel(): Promise<ActiveModel> {
 		throw new NotConfiguredError(`Provider "${providerId}" is active but has no saved config.`);
 	}
 
-	const modelId = pc.selectedModel;
+	const modelId = pc.selectedModel.trim();
+	if (modelId === '') {
+		throw new NotConfiguredError(`No model selected for "${providerId}". Run /model or /config.`);
+	}
 	const registry = await loadRegistry();
 	const info = registry.providers[providerId];
 	if(info === undefined) {
@@ -78,4 +81,21 @@ export async function buildActiveModel(): Promise<ActiveModel> {
 
 	}
 	return {model, providerId, modelId};
+}
+
+export interface ActiveModelSummary {
+	providerId: string | null;
+	modelId: string | null;
+}
+
+export function getActiveModelSummary(): ActiveModelSummary {
+	const config = loadConfig();
+	if (config.activeProvider === null) {
+		return { providerId: null, modelId: null };
+	}
+	const pc = config.providers[config.activeProvider];
+	return {
+		providerId: config.activeProvider,
+		modelId: pc?.selectedModel || null,
+	};
 }

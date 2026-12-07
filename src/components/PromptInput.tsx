@@ -1,29 +1,82 @@
-import { Box, Text } from 'ink';
+import { useState, useEffect } from 'react';
+import { Box, Text, useInput } from 'ink';
 import TextInput from 'ink-text-input';
 
 interface PromptInputProps {
 	value: string;
 	isDisabled: boolean;
-	onChange: (value: string)=>void; // for every keystroke
-	onSubmit: (value: string)=>void; // for entire submit using Enter
-
+	promptHistory?: string[];
+	onChange: (value: string) => void;
+	onSubmit: (value: string) => void;
 }
 
-export function PromptInput({value, isDisabled, onChange, onSubmit}: PromptInputProps) {
+export function PromptInput({
+	value,
+	isDisabled,
+	promptHistory = [],
+	onChange,
+	onSubmit,
+}: PromptInputProps) {
+	const [historyIndex, setHistoryIndex] = useState<number>(-1);
+	const [draft, setDraft] = useState<string>('');
 
-	return (
+	useEffect(() => {
+		if (value === '') {
+			setHistoryIndex(-1);
+		}
+	}, [value]);
 
-		<Box>
-			<Text color='green' bold>{'> '}</Text>
-			{/* While the agent is running we swap the live input for a dim dots lime. Simplest way to disable typing */}
-			{isDisabled ? (<Text color='gray' dimColor>...</Text>) : (
-				<TextInput
-				value={value}
-				onChange={onChange}
-				onSubmit={onSubmit}
-				placeholder="Type a message, or / command e.g. /config"
-				/>)}
-		</Box>
+	useInput(
+		(_input, key) => {
+			if (isDisabled || promptHistory.length === 0) return;
+
+			if (key.upArrow) {
+				if (historyIndex === -1) {
+					setDraft(value);
+					const nextIdx = promptHistory.length - 1;
+					setHistoryIndex(nextIdx);
+					onChange(promptHistory[nextIdx] ?? '');
+				} else if (historyIndex > 0) {
+					const nextIdx = historyIndex - 1;
+					setHistoryIndex(nextIdx);
+					onChange(promptHistory[nextIdx] ?? '');
+				}
+			} else if (key.downArrow) {
+				if (historyIndex === -1) return;
+				if (historyIndex < promptHistory.length - 1) {
+					const nextIdx = historyIndex + 1;
+					setHistoryIndex(nextIdx);
+					onChange(promptHistory[nextIdx] ?? '');
+				} else {
+					setHistoryIndex(-1);
+					onChange(draft);
+				}
+			}
+		},
+		{ isActive: !isDisabled },
 	);
 
+	return (
+		<Box marginTop={1}>
+			<Text color="green" bold>
+				{'> '}
+			</Text>
+			{isDisabled ? (
+				<Text color="gray" dimColor>
+					working… (press Esc to cancel)
+				</Text>
+			) : (
+				<TextInput
+					value={value}
+					onChange={onChange}
+					onSubmit={(submitted) => {
+						setHistoryIndex(-1);
+						setDraft('');
+						onSubmit(submitted);
+					}}
+					placeholder="Type a message, or /help for commands"
+				/>
+			)}
+		</Box>
+	);
 }

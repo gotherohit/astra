@@ -1,22 +1,57 @@
-import {tool, type ToolSet} from 'ai';
+import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { readTool } from './read.js';
+import { globTool } from './glob.js';
+import { grepTool } from './grep.js';
+import { writeTool } from './write.js';
+import { editTool } from './edit.js';
+import { bashTool } from './bash.js';
+import { webFetchTool } from './webFetch.js';
 
-export interface tool<TInput=unknown> {
+export interface ToolContext {
+	cwd: string;
+	signal?: AbortSignal;
+}
+
+export interface AstraTool<TInput = unknown> {
 	name: string;
 	description: string;
 	inputSchema: z.ZodType<TInput>;
-	run: (input: TInput) => Promise<string>;
+	run: (input: TInput, ctx: ToolContext) => Promise<string>;
 	readOnly?: boolean;
 	parallelSafe?: boolean;
 	requiresPermission?: boolean;
+	describeCall?: (input: TInput) => string;
 }
 
-export const toolRegistry: Record<string, tool<any>> = {
+export const toolRegistry: Record<string, AstraTool<any>> = {
 	[readTool.name]: readTool,
+	[globTool.name]: globTool,
+	[grepTool.name]: grepTool,
+	[writeTool.name]: writeTool,
+	[editTool.name]: editTool,
+	[bashTool.name]: bashTool,
+	[webFetchTool.name]: webFetchTool,
 };
 
-//--- buildModelTools() create a tool object with tool detail to pass to streamText---
+export function getTool(name: string): AstraTool<any> | undefined {
+	return toolRegistry[name];
+}
+
+export function describeToolCall(name: string, input: unknown): string {
+	const t = toolRegistry[name];
+	if (t?.describeCall) {
+		const parsed = t.inputSchema.safeParse(input);
+		if (parsed.success) {
+			return t.describeCall(parsed.data);
+		}
+	}
+	try {
+		return JSON.stringify(input);
+	} catch {
+		return String(input);
+	}
+}
 
 export function buildModelTools(): ToolSet {
 	const modelTools: ToolSet = {};
@@ -30,27 +65,25 @@ export function buildModelTools(): ToolSet {
 	return modelTools;
 }
 
-// dispatch function to do perform tool calling
-
-export async function dispatch(name: string, rawInput: unknown): Promise<string> {
-
+export async function dispatch(
+	name: string,
+	rawInput: unknown,
+	ctx: ToolContext = { cwd: process.cwd() },
+): Promise<string> {
 	const t = toolRegistry[name];
 	if (t === undefined) {
-		return `Error: unknown tool "${name}".`
+		return `Error: unknown tool "${name}".`;
 	}
 
 	const parsed = t.inputSchema.safeParse(rawInput);
-	if(!parsed.success) {
+	if (!parsed.success) {
 		return `Error: invalid arguments for "${name}": ${parsed.error.message}`;
 	}
 
 	try {
-
-		return await t.run(parsed.data);
+		return await t.run(parsed.data, ctx);
 	} catch (err) {
-              const message = err instanceof Error ? err.message : String(err);
-              return `Error while running "${name}": ${message}`;
-		
+		const message = err instanceof Error ? err.message : String(err);
+		return `Error while running "${name}": ${message}`;
 	}
-
 }

@@ -1,33 +1,44 @@
 // Single source of truth for all shared types across the project.
 // No React or Ink imports here — pure TypeScript only.
 
-// Overall exclusive state App can be in
 import type { LanguageModelUsage } from 'ai';
 
-export type AppStatus = 'idle' | 'running' | 'configuring';
-// One completed exchange between user and agent
+export type AppStatus = 'idle' | 'running' | 'configuring' | 'selecting-model';
+
+export type AgentEvent =
+	| { type: 'tool-call'; toolName: string; input: unknown; summary?: string }
+	| { type: 'tool-result'; toolName: string; output: string; isError?: boolean };
+
+export type Segment = { type: 'text'; text: string } | AgentEvent;
+
 export interface ConversationTurn {
-    id: string;
-    userPrompt: string;
-    agentResponse: string;
-    timestamp: Date;
-  }
+	id: string;
+	userPrompt: string;
+	agentResponse: string;
+	segments?: Segment[];
+	usage?: LanguageModelUsage;
+	durationMs?: number;
+	timestamp: Date;
+	isSystemNotice?: boolean;
+}
 
-  // What you must pass when calling agent.run()
 export interface AgentInput {
-    prompt: string;
-    conversationHistory: ConversationTurn[]; // all previous turns
-  }
+	prompt: string;
+	conversationHistory: ConversationTurn[];
+	compactedSummary?: string;
+}
 
-  // What agent.run() gives back when it finishes
 export interface AgentOutput {
-    response: string;
-    durationMs: number;
-    usage?: LanguageModelUsage;
-  }
+	response: string;
+	segments: Segment[];
+	durationMs: number;
+	usage?: LanguageModelUsage;
+	aborted?: boolean;
+}
 
-export type AgentEvent = 
-	| {type: 'tool-call'; toolName: string; input: unknown}
-	| {type: 'tool-result'; toolName: string; output: string};
-
-export type Segment = {type: 'text'; text: string } | AgentEvent;
+export interface SessionUsage {
+	inputTokens: number;
+	outputTokens: number;
+	totalTokens: number;
+	turns: number;
+}

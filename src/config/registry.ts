@@ -177,3 +177,35 @@ export async function loadRegistry(): Promise<Registry> {
 	return BUNDLED;
 
 }
+
+const OpenAIModelsResponseSchema = z.object({
+	data: z.array(z.object({ id: z.string() })),
+});
+
+/**
+ * Best-effort discovery of models exposed by an OpenAI-compatible endpoint
+ * (e.g. Ollama at http://localhost:11434/v1/models). Returns [] on any error.
+ */
+export async function fetchOpenAICompatibleModels(
+	baseUrl: string,
+	apiKey?: string | null,
+): Promise<string[]> {
+	try {
+		const url = `${baseUrl.replace(/\/+$/, '')}/models`;
+		const headers: Record<string, string> = {};
+		if (apiKey) {
+			headers['Authorization'] = `Bearer ${apiKey}`;
+		}
+		const response = await fetch(url, {
+			headers,
+			signal: AbortSignal.timeout(2500),
+		});
+		if (!response.ok) return [];
+		const json = await response.json();
+		const parsed = OpenAIModelsResponseSchema.safeParse(json);
+		if (!parsed.success) return [];
+		return parsed.data.data.map((m) => m.id).filter((id) => id !== '');
+	} catch {
+		return [];
+	}
+}

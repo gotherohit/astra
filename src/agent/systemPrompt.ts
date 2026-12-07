@@ -1,18 +1,69 @@
-// Generate the final system prompt for the agent 
-// below interface will be updated as the need grows over the course of improvement
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 export interface SystemPromptContext {
+	cwd?: string;
 	now?: Date;
+	includeProjectInstructions?: boolean;
 }
 
-// Base Persona
-const BASE_PERSONA = 'You are an AI Agent named Astra.';
+const MAX_PROJECT_INSTRUCTIONS_CHARS = 4_000;
+const PROJECT_INSTRUCTION_FILES = ['ASTRA.md', 'CLAUDE.md', 'GEMINI.md'];
 
-export function buildSystemPrompt(context: SystemPromptContext={}): string {
-	const sections: string[] = [BASE_PERSONA];
-	if (context.now !== undefined) {
-		sections.push(`The current date is ${context.now.toDateString()}.`);
+const BASE_PERSONA = `You are Astra, a capable, security-conscious terminal AI agent for coding and research.
+
+Guidelines:
+- Be concise, accurate, and direct. Do not invent file paths, APIs, or command output.
+- Explore before editing: use \`glob\`, \`grep\`, and \`read\` to understand the codebase first.
+- Prefer \`edit\` for targeted changes to existing files and \`write\` for creating new files.
+- Use \`bash\` to run builds, tests, linters, and git commands—not as a substitute for reading or editing files.
+- Use \`web_fetch\` to inspect public documentation or web pages when research requires it.
+- If a user denies a tool permission, respect their decision and ask or suggest an alternative.`;
+
+export function loadProjectInstructions(cwd: string): { filename: string; content: string } | null {
+	for (const filename of PROJECT_INSTRUCTION_FILES) {
+		const fullPath = join(cwd, filename);
+		if (!existsSync(fullPath)) continue;
+		try {
+			const raw = readFileSync(fullPath, 'utf-8').trim();
+			if (raw === '') continue;
+			const content =
+				raw.length > MAX_PROJECT_INSTRUCTIONS_CHARS
+					? raw.slice(0, MAX_PROJECT_INSTRUCTIONS_CHARS) + '\n… [project instructions truncated]'
+					: raw;
+			return { filename, content };
+		} catch {
+			continue;
+		}
+	}
+	return null;
+}
+
+export function buildSystemPrompt(context: SystemPromptContext = {}): string {
+	const cwd = context.cwd ?? process.cwd();
+	const now = context.now ?? new Date();
+	const shell =
+		process.platform === 'win32'
+			? process.env.ComSpec ?? 'cmd.exe'
+			: process.env.SHELL ?? '/bin/sh';
+
+	const sections: string[] = [
+		BASE_PERSONA,
+		[
+			'Environment:',
+			`- Working directory: ${cwd}`,
+			`- OS: ${process.platform}`,
+			`- Shell: ${shell}`,
+			`- Date: ${now.toDateString()}`,
+		].join('\n'),
+	];
+
+	if (context.includeProjectInstructions !== false) {
+		const instructions = loadProjectInstructions(cwd);
+		if (instructions !== null) {
+			sections.push(`Project Instructions (${instructions.filename}):\n${instructions.content}`);
+		}
 	}
 
 	return sections.join('\n\n');
-
 }

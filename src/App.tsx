@@ -1,126 +1,394 @@
-// we will use react hook useState and useCallback to track state across our app
-import { useState, useCallback} from 'react';
-// Box from ink our root layout container
-// useApp is a hook from ink that let's you manage the app lifecycle ex. quiting the app in specific scenario
+import { useState, useCallback, useRef } from 'react';
 import { Box, Text, useApp, useInput } from 'ink';
-import { ConversationTurn, AppStatus, Segment } from './agent/types.js';
+import Spinner from 'ink-spinner';
+import type {
+	ConversationTurn,
+	AppStatus,
+	Segment,
+	SessionUsage,
+} from './agent/types.js';
 import { AstraAgent } from './agent/AstraAgent.js';
-// import our Header component
+import { compactConversation } from './agent/context.js';
+import {
+	buildActiveModel,
+	getActiveModelSummary,
+	NotConfiguredError,
+	type ActiveModelSummary,
+} from './agent/model.js';
+import type {
+	PermissionDecision,
+	PermissionRequest,
+} from './agent/permissions.js';
+import { loadConfig, setProviderModel } from './config/config.js';
+import { HELP_TEXT, parseSlashCommand } from './commands/index.js';
 import { Header } from './components/Header.js';
-import { buildActiveModel, NotConfiguredError } from './agent/model.js';
 import { ResponseView } from './components/ResponseView.js';
 import { PromptInput } from './components/PromptInput.js';
 import { ConfigWizard } from './components/ConfigWizard.js';
+import { ModelPicker } from './components/ModelPicker.js';
+import { PermissionPrompt } from './components/PermissionPrompt.js';
+import { StatusBar } from './components/StatusBar.js';
 
-// we define agent outside App component as we donot want want agent to be created every time App rerender
 const agent = new AstraAgent();
-// App is root componenet - Top of componenet tree
-// Everything will be added inside here as we build more componenets
+
+interface PendingPermission {
+	request: PermissionRequest;
+	resolve: (decision: PermissionDecision) => void;
+}
+
+const EMPTY_USAGE: SessionUsage = {
+	inputTokens: 0,
+	outputTokens: 0,
+	totalTokens: 0,
+	turns: 0,
+};
 
 export function App() {
-
-	// exit() quits the Ink application
 	const { exit } = useApp();
-	// Now we will create state required to track our application
+	const cwd = process.cwd();
+
 	const [status, setStatus] = useState<AppStatus>('idle');
 	const [currentPrompt, setCurrentPrompt] = useState<string>('');
 	const [history, setHistory] = useState<ConversationTurn[]>([]);
-	// the live partial answer. '' when idle; grows token by token while streaming
+	const [sessionKey, setSessionKey] = useState<number>(0);
 	const [liveTurn, setLiveTurn] = useState<Segment[]>([]);
+	const [promptHistory, setPromptHistory] = useState<string[]>([]);
+	const [compactedSummary, setCompactedSummary] = useState<string | undefined>(undefined);
+	const [sessionUsage, setSessionUsage] = useState<SessionUsage>(EMPTY_USAGE);
+	const [modelSummary, setModelSummary] = useState<ActiveModelSummary>(() =>
+		getActiveModelSummary(),
+	);
+	const [pendingPermission, setPendingPermission] = useState<PendingPermission | null>(null);
 
-	//useInput is an Ink hook that listens for keypresses, so if Esc is clicked in config mode we go to idle mode else exit
-	// empty callback for now - just having it registered keeps Ink alive
-	// this is temporary - once we add PromptInput it will handle naturally
-	
-	useInput((_input, key)=>{
-		if (key.escape) {
-			if (status === 'configuring') setStatus('idle');
-			else exit();
+	const abortRef = useRef<AbortController | null>(null);
+
+	const appendNotice = useCallback((userPrompt: string, notice: string) => {
+		setHistory((prev) => [
+			...prev,
+			{
+				id: crypto.randomUUID(),
+				userPrompt,
+				agentResponse: notice,
+				timestamp: new Date(),
+				isSystemNotice: true,
+			},
+		]);
+	}, []);
+
+	const refreshModelSummary = useCallback(() => {
+		setModelSummary(getActiveModelSummary());
+	}, []);
+
+	const requestPermission = useCallback(
+		(request: PermissionRequest): Promise<PermissionDecision> => {
+			return new Promise<PermissionDecision>((resolve) => {
+				setPendingPermission({ request, resolve });
+			});
+		},
+		[],
+	);
+
+	const handlePermissionDecision = useCallback((decision: PermissionDecision) => {
+		setPendingPermission((current) => {
+			current?.resolve(decision);
+			return null;
+		});
+	}, []);
+
+	// Esc cancels active run, denies active permission prompt, or exits modal dialogs
+	useInput((_input, key) => {
+		if (!key.escape) return;
+
+		if (pendingPermission !== null) {
+			handlePermissionDecision('deny');
+			return;
 		}
-	
+		if (status === 'running') {
+			abortRef.current?.abort();
+			return;
+		}
+		if (status === 'configuring' || status === 'selecting-model') {
+			refreshModelSummary();
+			setStatus('idle');
+		}
 	});
-	// useCallback is used to memoise function so that it does not recreated every render, except when dependency array goes under change
-	// useCallback(func, dependencyArray)
+
 	const handleSubmit = useCallback(
 		async (value: string) => {
 			const trimmed = value.trim();
-			// guard check
 			if (trimmed === '' || status === 'running') return;
 
-			// command detection: anything starting with '/' is a command
-			if (trimmed.startsWith('/')) {
-				const commandArgs = trimmed.split(' ');
-				const command = commandArgs[0];
-				setCurrentPrompt('');
-				if (command === '/config') setStatus('configuring');
-				return;
-			}
-			
-			// --- normal Prompt: currently placeholder
-			setStatus('running');
+			setPromptHistory((prev) =>
+				prev[prev.length - 1] === trimmed ? prev : [...prev, trimmed],
+			);
 			setCurrentPrompt('');
+
+			// --- Slash commands ---
+			const cmd = parseSlashCommand(trimmed);
+			if (cmd !== null) {
+				switch (cmd.kind) {
+					case 'help':
+						appendNotice(trimmed, HELP_TEXT);
+						return;
+
+					case 'config':
+						setStatus('configuring');
+						return;
+
+					case 'model': {
+						if (cmd.modelId !== undefined) {
+							const config = loadConfig();
+							if (config.activeProvider === null) {
+								appendNotice(trimmed, 'No active provider. Run /config first.');
+								return;
+							}
+							setProviderModel(config.activeProvider, cmd.modelId, {
+								saveAsCustom: true,
+							});
+							refreshModelSummary();
+							appendNotice(
+								trimmed,
+								`Switched active model to "${config.activeProvider}/${cmd.modelId}" (saved locally).`,
+							);
+							return;
+						}
+						setStatus('selecting-model');
+						return;
+					}
+
+					case 'clear':
+						setHistory([]);
+						setCompactedSummary(undefined);
+						setSessionKey((k) => k + 1);
+						return;
+
+					case 'usage':
+						appendNotice(
+							trimmed,
+							[
+								'Session Token Usage:',
+								`- Turns: ${sessionUsage.turns}`,
+								`- Input tokens: ${sessionUsage.inputTokens.toLocaleString()}`,
+								`- Output tokens: ${sessionUsage.outputTokens.toLocaleString()}`,
+								`- Total tokens: ${sessionUsage.totalTokens.toLocaleString()}`,
+								...(compactedSummary ? ['- Context: compacted summary active'] : []),
+							].join('\n'),
+						);
+						return;
+
+					case 'permissions': {
+						if (cmd.reset) {
+							agent.permissions.resetSession();
+							appendNotice(trimmed, 'Cleared all session-approved tool permissions.');
+							return;
+						}
+						const allowed = agent.permissions.getSessionAllowed();
+						appendNotice(
+							trimmed,
+							allowed.length === 0
+								? 'No tools are currently session-approved. Use `/permissions reset` to clear after approving.'
+								: `Session-approved tools: ${allowed.join(', ')}\nRun \`/permissions reset\` to clear.`,
+						);
+						return;
+					}
+
+					case 'compact': {
+						const realTurns = history.filter((t) => !t.isSystemNotice);
+						if (realTurns.length === 0) {
+							appendNotice(trimmed, 'Nothing to compact yet.');
+							return;
+						}
+						setStatus('running');
+						const controller = new AbortController();
+						abortRef.current = controller;
+						try {
+							const active = await buildActiveModel();
+							const result = await compactConversation(history, active.model, {
+								existingSummary: compactedSummary,
+								signal: controller.signal,
+							});
+							setCompactedSummary(result.summary);
+							setHistory([
+								{
+									id: crypto.randomUUID(),
+									userPrompt: trimmed,
+									agentResponse: `Compacted ${realTurns.length} turn(s) into working memory:\n\n${result.summary}`,
+									usage: result.usage,
+									timestamp: new Date(),
+									isSystemNotice: true,
+								},
+							]);
+							setSessionKey((k) => k + 1);
+							if (result.usage) {
+								setSessionUsage((prev) => ({
+									inputTokens: prev.inputTokens + (result.usage?.inputTokens ?? 0),
+									outputTokens: prev.outputTokens + (result.usage?.outputTokens ?? 0),
+									totalTokens: prev.totalTokens + (result.usage?.totalTokens ?? 0),
+									turns: prev.turns,
+								}));
+							}
+						} catch (err) {
+							appendNotice(trimmed, `⚠ Compaction failed: ${String(err)}`);
+						} finally {
+							abortRef.current = null;
+							setStatus('idle');
+						}
+						return;
+					}
+
+					case 'exit':
+						exit();
+						return;
+
+					case 'unknown':
+						appendNotice(
+							trimmed,
+							`Unknown command "${cmd.raw}". Type /help to see available commands.`,
+						);
+						return;
+				}
+			}
+
+			// --- Normal agent prompt ---
+			setStatus('running');
 			setLiveTurn([]);
-			// build model
-			
+
 			let active;
 			try {
 				active = await buildActiveModel();
 			} catch (err) {
-				const message = err instanceof NotConfiguredError ? err.message : `Could not start the model: ${String(err)}`;
-				setHistory((prev) => [...prev, {id: crypto.randomUUID(), userPrompt: trimmed, agentResponse: message, timestamp: new Date()},]);
+				const message =
+					err instanceof NotConfiguredError
+						? err.message
+						: `Could not start the model: ${String(err)}`;
+				appendNotice(trimmed, message);
 				setStatus('idle');
 				return;
 			}
 
-			// run the stream
+			const controller = new AbortController();
+			abortRef.current = controller;
+
 			try {
-				const output = await agent.run({prompt: trimmed, conversationHistory: history}, {model: active.model, 
-			onToken: (delta) => setLiveTurn((prev) => {
-					const last = prev[prev.length - 1];
-					if (last !== undefined && last.type === 'text') {
-						const extended = {...last, text: last.text + delta};
-						return [...prev.slice(0, -1), extended];
-					} 
+				const output = await agent.run(
+					{
+						prompt: trimmed,
+						conversationHistory: history,
+						compactedSummary,
+					},
+					{
+						model: active.model,
+						cwd,
+						signal: controller.signal,
+						onPermissionRequest: requestPermission,
+						onToken: (delta) =>
+							setLiveTurn((prev) => {
+								const last = prev[prev.length - 1];
+								if (last !== undefined && last.type === 'text') {
+									return [...prev.slice(0, -1), { ...last, text: last.text + delta }];
+								}
+								return [...prev, { type: 'text', text: delta }];
+							}),
+						onEvent: (event) => setLiveTurn((prev) => [...prev, event]),
+					},
+				);
 
-					return [...prev, {type: 'text', text: delta}]
-				}),
+				setHistory((prev) => [
+					...prev,
+					{
+						id: crypto.randomUUID(),
+						userPrompt: trimmed,
+						agentResponse: output.response,
+						segments: output.segments,
+						usage: output.usage,
+						durationMs: output.durationMs,
+						timestamp: new Date(),
+					},
+				]);
 
-				onEvent: (event) => setLiveTurn((prev) => [...prev, event]),
-				},);
-			setHistory((prev) => [...prev, {id: crypto.randomUUID(), userPrompt: trimmed, agentResponse: output.response, timestamp: new Date()},]);
+				if (output.usage) {
+					setSessionUsage((prev) => ({
+						inputTokens: prev.inputTokens + (output.usage?.inputTokens ?? 0),
+						outputTokens: prev.outputTokens + (output.usage?.outputTokens ?? 0),
+						totalTokens: prev.totalTokens + (output.usage?.totalTokens ?? 0),
+						turns: prev.turns + 1,
+					}));
+				} else {
+					setSessionUsage((prev) => ({ ...prev, turns: prev.turns + 1 }));
+				}
 			} catch (err) {
-			 setHistory((prev) => [
-         			 ...prev,
-         			 { id: crypto.randomUUID(), userPrompt: trimmed, agentResponse: `⚠ Error: ${String(err)}`, timestamp: new Date() },
-        ]);
-
+				appendNotice(trimmed, `⚠ Error: ${String(err)}`);
 			} finally {
-
+				abortRef.current = null;
+				setPendingPermission(null);
 				setLiveTurn([]);
 				setStatus('idle');
 			}
 		},
-		[status, history]
-	)
-	return (
-		// The outermost Box act as the full terminal viewport
-		// flexDirection="column" stacks all children top-to-bottom
-		// padding={1} adds 1 cell of space on all sides
-		<Box flexDirection="column" padding={1}> 
-			<Header />
-			<ResponseView history={history} liveTurn={liveTurn} />
-			{/* Conditional rendering using && right side renders only if left is true*/}
-			{status === 'running' && liveTurn.length === 0 && <Text color="yellow">Astra is Thinking</Text>}
-			{status !== 'configuring' && (
-			<PromptInput 
-			value={currentPrompt}
-			isDisabled={status==='running'}
-			onChange={setCurrentPrompt}
-			onSubmit={handleSubmit}
-			/>
-			)}
-			{status === 'configuring' && <ConfigWizard />}
-		</Box>
+		[
+			status,
+			history,
+			compactedSummary,
+			sessionUsage,
+			cwd,
+			appendNotice,
+			refreshModelSummary,
+			requestPermission,
+			exit,
+		],
+	);
 
+	return (
+		<Box flexDirection="column" padding={1}>
+			<Header />
+			<ResponseView history={history} liveTurn={liveTurn} sessionKey={sessionKey} />
+
+			{status === 'running' && liveTurn.length === 0 && pendingPermission === null && (
+				<Box marginTop={1}>
+					<Text color="yellow">
+						<Spinner type="dots" /> Astra is thinking…
+					</Text>
+				</Box>
+			)}
+
+			{pendingPermission !== null && (
+				<PermissionPrompt
+					request={pendingPermission.request}
+					onDecision={handlePermissionDecision}
+				/>
+			)}
+
+			{status !== 'configuring' &&
+				status !== 'selecting-model' &&
+				pendingPermission === null && (
+					<PromptInput
+						value={currentPrompt}
+						isDisabled={status === 'running'}
+						promptHistory={promptHistory}
+						onChange={setCurrentPrompt}
+						onSubmit={handleSubmit}
+					/>
+				)}
+
+			{status === 'configuring' && <ConfigWizard onSaved={refreshModelSummary} />}
+
+			{status === 'selecting-model' && (
+				<ModelPicker
+					onComplete={(msg) => {
+						refreshModelSummary();
+						appendNotice('/model', msg);
+						setStatus('idle');
+					}}
+				/>
+			)}
+
+			<StatusBar
+				model={modelSummary}
+				cwd={cwd}
+				usage={sessionUsage}
+				status={status}
+				hasSummary={compactedSummary !== undefined}
+			/>
+		</Box>
 	);
 }
