@@ -33,16 +33,19 @@ import { HELP_TEXT, parseSlashCommand } from './commands/index.js';
 import { checkForUpdate } from './updater/index.js';
 import { appendPromptHistory, loadPromptHistory } from './storage/promptHistory.js';
 import { loadSession, saveSession } from './storage/sessions.js';
+import { McpManager, type McpServerStatus } from './mcp/manager.js';
 import { ResponseView } from './components/ResponseView.js';
 import { PromptInput } from './components/PromptInput.js';
 import { ConfigWizard } from './components/ConfigWizard.js';
 import { ModelPicker } from './components/ModelPicker.js';
 import { SessionPicker } from './components/SessionPicker.js';
+import { McpManagerModal } from './components/McpManagerModal.js';
 import { PermissionPrompt } from './components/PermissionPrompt.js';
 import { StatusBar } from './components/StatusBar.js';
 import { ActivityIndicator } from './components/ActivityIndicator.js';
 
 const agent = new AstraAgent();
+const mcpManager = new McpManager();
 
 interface PendingPermission {
 	request: PermissionRequest;
@@ -87,8 +90,27 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 	const [effort, setEffort] = useState<ReasoningEffort>(() => getReasoningEffort());
 	const [pendingPermission, setPendingPermission] = useState<PendingPermission | null>(null);
 	const [updateNotice, setUpdateNotice] = useState<string | null>(null);
+	const [mcpStatuses, setMcpStatuses] = useState<McpServerStatus[]>([]);
 
 	const abortRef = useRef<AbortController | null>(null);
+
+	const reloadMcp = useCallback(async (): Promise<McpServerStatus[]> => {
+		const statuses = await mcpManager.connectAll(cwd);
+		setMcpStatuses(statuses);
+		return statuses;
+	}, [cwd]);
+
+	// Connect configured MCP servers on startup and close cleanly on unmount
+	useEffect(() => {
+		let active = true;
+		void mcpManager.connectAll(cwd).then((statuses) => {
+			if (active) setMcpStatuses(statuses);
+		});
+		return () => {
+			active = false;
+			void mcpManager.closeAll();
+		};
+	}, [cwd]);
 
 	// Non-blocking background update check (24h cached)
 	useEffect(() => {
@@ -194,7 +216,8 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 		if (
 			status === 'configuring' ||
 			status === 'selecting-model' ||
-			status === 'selecting-session'
+			status === 'selecting-session' ||
+			status === 'managing-mcp'
 		) {
 			refreshModelSummary();
 			setStatus('idle');
@@ -278,6 +301,48 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 							trimmed,
 							`Reasoning effort set to "${parsed.data}" (saved to ~/.astra/config.json).${applicability}`,
 						);
+						return;
+					}
+
+					case 'mcp': {
+						if (cmd.action === 'list') {
+							if (mcpStatuses.length === 0) {
+								appendNotice(
+									trimmed,
+									'No MCP servers configured. Run `/mcp` to add a local (stdio) or HTTP/HTTPS connector, or edit ~/.astra/mcp.json.',
+								);
+								return;
+							}
+							const lines = mcpStatuses.map((s) => {
+								if (s.state === 'connected') {
+									const tools =
+										s.toolNames.length > 0 ? ` — ${s.toolNames.join(', ')}` : '';
+									return `- ● ${s.name} [${s.transport}, ${s.scope}]: ${s.toolCount} tool(s)${tools}`;
+								}
+								if (s.state === 'disabled') {
+									return `- ○ ${s.name} [${s.transport}, ${s.scope}]: disabled`;
+								}
+								return `- ✗ ${s.name} [${s.transport}, ${s.scope}]: ${s.error ?? 'connection error'}`;
+							});
+							appendNotice(trimmed, `MCP Servers & Connectors:\n${lines.join('\n')}`);
+							return;
+						}
+						if (cmd.action === 'reload') {
+							setStatus('running');
+							try {
+								const next = await reloadMcp();
+								const connected = next.filter((s) => s.state === 'connected');
+								const totalTools = connected.reduce((sum, s) => sum + s.toolCount, 0);
+								appendNotice(
+									trimmed,
+									`Reloaded MCP servers: ${connected.length}/${next.length} connected (${totalTools} external tool${totalTools === 1 ? '' : 's'}).`,
+								);
+							} finally {
+								setStatus('idle');
+							}
+							return;
+						}
+						setStatus('managing-mcp');
 						return;
 					}
 
@@ -395,7 +460,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 					}
 
 					case 'exit':
-						exit();
+						void mcpManager.closeAll().finally(() => exit());
 						return;
 
 					case 'update': {
@@ -503,6 +568,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 					{
 						model: active.model,
 						providerOptions: effortMapping.providerOptions,
+						mcp: mcpManager,
 						cwd,
 						signal: controller.signal,
 						onPermissionRequest: requestPermission,
@@ -571,10 +637,12 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 			sessionUsage,
 			modelSummary,
 			effort,
+			mcpStatuses,
 			cwd,
 			stdout,
 			appendNotice,
 			refreshModelSummary,
+			reloadMcp,
 			requestPermission,
 			startFreshSession,
 			exit,
@@ -604,6 +672,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 			{status !== 'configuring' &&
 				status !== 'selecting-model' &&
 				status !== 'selecting-session' &&
+				status !== 'managing-mcp' &&
 				pendingPermission === null && (
 					<PromptInput
 						value={currentPrompt}
@@ -635,6 +704,19 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 				/>
 			)}
 
+			{status === 'managing-mcp' && (
+				<McpManagerModal
+					cwd={cwd}
+					mcp={mcpManager}
+					statuses={mcpStatuses}
+					onReload={reloadMcp}
+					onDone={(notice) => {
+						if (notice) appendNotice('/mcp', notice);
+						setStatus('idle');
+					}}
+				/>
+			)}
+
 			{updateNotice && (
 				<Box marginTop={1}>
 					<Text color="yellow">↑ {updateNotice}</Text>
@@ -644,6 +726,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 			<StatusBar
 				model={modelSummary}
 				effort={effort}
+				mcpConnectedCount={mcpStatuses.filter((s) => s.state === 'connected').length}
 				cwd={cwd}
 				usage={sessionUsage}
 				status={status}

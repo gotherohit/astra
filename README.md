@@ -16,6 +16,10 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - `edit` — Surgical search-and-replace editing with uniqueness checks and optional `replaceAll`.
   - `bash` — Shell execution with timeout, output caps, exit codes, and cancellation.
   - `web_fetch` — Public HTTP/HTTPS page fetcher with HTML-to-text cleanup and SSRF protection blocking local/private network addresses.
+- **MCP Servers & Connectors (Local stdio + HTTP/HTTPS)**
+  - Supports **local stdio MCP servers** (`command`, `args`, `env`) and **local/remote HTTP & HTTPS MCP connectors** (modern Streamable HTTP with automatic SSE fallback + Bearer/`${ENV_VAR}` headers).
+  - Standard `mcpServers` JSON format in `~/.astra/mcp.json` (global) and `<workspace>/.astra/mcp.json` (project-scoped overrides).
+  - Manage, add, enable/disable, or reload connectors interactively with `/mcp` — all MCP tools run through Astra's permission prompt and work across every LLM provider.
 - **Permission & Safety Gate**
   - Interactive approval prompts (**Allow once**, **Allow for this session**, **Deny**) for mutating/network tools and out-of-workspace file access.
   - Escalates destructive shell commands and out-of-workspace writes to high risk (never auto-approved by session allow).
@@ -97,6 +101,7 @@ astra --help          # Show CLI help
 | `/config` | Interactive provider, model, and API key setup |
 | `/model [model-id]` | Switch models or add/save any custom model ID immediately |
 | `/effort [level]` | Set reasoning effort (`auto`, `low`, `medium`, `high`) on supported providers |
+| `/mcp [list\|reload]` | Manage local (stdio) & HTTP/HTTPS MCP connectors (alias: `/connectors`) |
 | `/resume` | Pick and resume any saved session in the current folder (alias: `/sessions`) |
 | `/new` | Start a fresh session while keeping prior sessions saved |
 | `/compact [focus]` | Compact older turns into structured working memory (keeps recent turns) |

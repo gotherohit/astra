@@ -53,7 +53,7 @@ export function describeToolCall(name: string, input: unknown): string {
 	}
 }
 
-export function buildModelTools(): ToolSet {
+export function buildModelTools(extraTools?: ToolSet): ToolSet {
 	const modelTools: ToolSet = {};
 
 	for (const t of Object.values(toolRegistry)) {
@@ -61,6 +61,14 @@ export function buildModelTools(): ToolSet {
 			description: t.description,
 			inputSchema: t.inputSchema,
 		});
+	}
+	if (extraTools) {
+		for (const [name, def] of Object.entries(extraTools)) {
+			// Never let external MCP tools shadow built-in core tools
+			if (!(name in modelTools)) {
+				modelTools[name] = def;
+			}
+		}
 	}
 	return modelTools;
 }

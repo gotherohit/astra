@@ -3,6 +3,7 @@ export type SlashCommand =
 	| { kind: 'config' }
 	| { kind: 'model'; modelId?: string }
 	| { kind: 'effort'; level?: string }
+	| { kind: 'mcp'; action?: 'list' | 'reload' }
 	| { kind: 'resume' }
 	| { kind: 'new' }
 	| { kind: 'clear' }
@@ -31,6 +32,13 @@ export function parseSlashCommand(input: string): SlashCommand | null {
 			return rest !== '' ? { kind: 'model', modelId: rest } : { kind: 'model' };
 		case '/effort':
 			return rest !== '' ? { kind: 'effort', level: rest.toLowerCase() } : { kind: 'effort' };
+		case '/mcp':
+		case '/connectors': {
+			const sub = rest.toLowerCase();
+			if (sub === 'list') return { kind: 'mcp', action: 'list' };
+			if (sub === 'reload') return { kind: 'mcp', action: 'reload' };
+			return { kind: 'mcp' };
+		}
 		case '/resume':
 		case '/sessions':
 		case '/history':
@@ -61,6 +69,7 @@ export const HELP_TEXT = [
 	'  /config              Configure provider, model, and API key',
 	'  /model [model-id]    Switch model or add a custom model ID immediately',
 	'  /effort [level]      Set reasoning effort: auto | low | medium | high (where supported)',
+	'  /mcp [list|reload]   Manage local (stdio) & HTTP/HTTPS MCP connectors',
 	'  /resume              Resume a saved session in this folder (alias: /sessions)',
 	'  /new                 Start a fresh session (keeps prior session saved)',
 	'  /compact [focus]     Compact older turns into structured working memory',

@@ -7,6 +7,7 @@ import { BRAND } from '../theme/brand.js';
 interface StatusBarProps {
 	model: ActiveModelSummary;
 	effort: ReasoningEffort;
+	mcpConnectedCount: number;
 	cwd: string;
 	usage: SessionUsage;
 	status: AppStatus;
@@ -18,7 +19,15 @@ function shortenPath(fullPath: string, maxLen: number = 28): string {
 	return '…' + fullPath.slice(fullPath.length - (maxLen - 1));
 }
 
-export function StatusBar({ model, effort, cwd, usage, status, hasSummary }: StatusBarProps) {
+export function StatusBar({
+	model,
+	effort,
+	mcpConnectedCount,
+	cwd,
+	usage,
+	status,
+	hasSummary,
+}: StatusBarProps) {
 	const modelLabel =
 		model.providerId && model.modelId
 			? `${model.providerId}/${model.modelId}`
@@ -29,7 +38,8 @@ export function StatusBar({ model, effort, cwd, usage, status, hasSummary }: Sta
 			? 'Esc: cancel'
 			: status === 'configuring' ||
 				  status === 'selecting-model' ||
-				  status === 'selecting-session'
+				  status === 'selecting-session' ||
+				  status === 'managing-mcp'
 				? 'Esc: back'
 				: '/help';
 
@@ -54,6 +64,9 @@ export function StatusBar({ model, effort, cwd, usage, status, hasSummary }: Sta
 				</Text>
 			</Box>
 			<Box gap={2} flexShrink={0}>
+				{mcpConnectedCount > 0 && (
+					<Text color={BRAND.blueBright}>mcp:{mcpConnectedCount}</Text>
+				)}
 				{model.supportsEffort && (
 					<Text color="gray" dimColor>
 						effort:{effort}

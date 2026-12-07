@@ -16,6 +16,10 @@ describe('parseSlashCommand', () => {
 		});
 		expect(parseSlashCommand('/effort')).toEqual({ kind: 'effort' });
 		expect(parseSlashCommand('/effort low')).toEqual({ kind: 'effort', level: 'low' });
+		expect(parseSlashCommand('/mcp')).toEqual({ kind: 'mcp' });
+		expect(parseSlashCommand('/connectors')).toEqual({ kind: 'mcp' });
+		expect(parseSlashCommand('/mcp list')).toEqual({ kind: 'mcp', action: 'list' });
+		expect(parseSlashCommand('/mcp reload')).toEqual({ kind: 'mcp', action: 'reload' });
 		expect(parseSlashCommand('/resume')).toEqual({ kind: 'resume' });
 		expect(parseSlashCommand('/sessions')).toEqual({ kind: 'resume' });
 		expect(parseSlashCommand('/new')).toEqual({ kind: 'new' });

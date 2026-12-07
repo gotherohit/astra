@@ -18,6 +18,7 @@ import { PermissionManager, type PermissionPromptHandler } from './permissions.j
 import { buildBoundedMessages, truncateForModel } from './context.js';
 import type { StreamProviderOptions } from './effort.js';
 import { isUnsupportedProviderOptionError } from './errors.js';
+import type { McpManager } from '../mcp/manager.js';
 
 export interface RunOptions {
 	model: LanguageModel;
@@ -26,6 +27,7 @@ export interface RunOptions {
 	onActivity?: (activity: AgentActivity) => void;
 	onPermissionRequest?: PermissionPromptHandler;
 	providerOptions?: StreamProviderOptions;
+	mcp?: McpManager;
 	cwd?: string;
 	signal?: AbortSignal;
 	system?: string;
@@ -77,7 +79,7 @@ export class AstraAgent {
 			model: options.model,
 			system: systemPrompt,
 			messages,
-			tools: buildModelTools(),
+			tools: buildModelTools(options.mcp?.getModelTools()),
 			abortSignal: options.signal,
 			...(providerOptions !== undefined ? { providerOptions } : {}),
 			// Suppress AI SDK's default console.error dump and capture the real error cleanly
@@ -176,7 +178,12 @@ export class AstraAgent {
 		const startTime = Date.now();
 		const cwd = options.cwd ?? process.cwd();
 		const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
-		const systemPrompt = options.system ?? buildSystemPrompt({ cwd });
+		const connectedMcpServers = options.mcp
+			?.getStatuses()
+			.filter((s) => s.state === 'connected' && s.toolCount > 0)
+			.map((s) => ({ name: s.name, toolCount: s.toolCount }));
+		const systemPrompt =
+			options.system ?? buildSystemPrompt({ cwd, connectedMcpServers });
 
 		const messages = buildBoundedMessages(input.conversationHistory, input.prompt, {
 			compactedSummary: input.compactedSummary,
@@ -267,6 +274,7 @@ export class AstraAgent {
 					options.onPermissionRequest,
 					pushEvent,
 					options.onActivity,
+					options.mcp,
 				);
 
 				messages.push(...step.responseMessages);
@@ -303,6 +311,7 @@ export class AstraAgent {
 		promptHandler: PermissionPromptHandler | undefined,
 		emit: (event: AgentEvent) => void,
 		onActivity?: (activity: AgentActivity) => void,
+		mcp?: McpManager,
 	): Promise<ToolResultPart[]> {
 		const results: ToolResultPart[] = [];
 
@@ -410,6 +419,23 @@ export class AstraAgent {
 					rawOutput = `Error: ${auth.reason ?? 'Permission denied.'}`;
 				} else {
 					rawOutput = await dispatch(call.toolName, call.input, ctx);
+				}
+			} else if (mcp?.hasTool(call.toolName)) {
+				const auth = await this.permissions.authorize(
+					{
+						toolName: call.toolName,
+						requiresPermission: true,
+						readOnly: false,
+						input: call.input,
+						summary,
+						cwd: ctx.cwd,
+					},
+					promptHandler,
+				);
+				if (!auth.allowed) {
+					rawOutput = `Error: ${auth.reason ?? 'Permission denied.'}`;
+				} else {
+					rawOutput = await mcp.callTool(call.toolName, call.input, ctx.signal);
 				}
 			} else {
 				rawOutput = await dispatch(call.toolName, call.input, ctx);

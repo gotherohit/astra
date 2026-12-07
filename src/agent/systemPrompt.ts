@@ -5,6 +5,7 @@ export interface SystemPromptContext {
 	cwd?: string;
 	now?: Date;
 	includeProjectInstructions?: boolean;
+	connectedMcpServers?: Array<{ name: string; toolCount: number }>;
 }
 
 const MAX_PROJECT_INSTRUCTIONS_CHARS = 4_000;
@@ -57,6 +58,15 @@ export function buildSystemPrompt(context: SystemPromptContext = {}): string {
 			`- Date: ${now.toDateString()}`,
 		].join('\n'),
 	];
+
+	if (context.connectedMcpServers && context.connectedMcpServers.length > 0) {
+		const list = context.connectedMcpServers
+			.map((s) => `${s.name} (${s.toolCount} tool${s.toolCount === 1 ? '' : 's'})`)
+			.join(', ');
+		sections.push(
+			`Connected MCP Connectors: ${list}. External connector tools are prefixed with \`mcp__<server>__<tool>\`.`,
+		);
+	}
 
 	if (context.includeProjectInstructions !== false) {
 		const instructions = loadProjectInstructions(cwd);

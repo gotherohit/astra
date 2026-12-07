@@ -8,7 +8,8 @@ export type AppStatus =
 	| 'running'
 	| 'configuring'
 	| 'selecting-model'
-	| 'selecting-session';
+	| 'selecting-session'
+	| 'managing-mcp';
 
 export type AgentEvent =
 	| { type: 'tool-call'; toolName: string; input: unknown; summary?: string }
