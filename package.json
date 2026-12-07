@@ -1,6 +1,6 @@
 {
 	"name": "@gotherohit/astra",
-	"version": "0.4.1",
+	"version": "0.5.0",
 	"description": "An agentic terminal UI harness built with React + Ink",
 	"type": "module",
 	"bin": {
