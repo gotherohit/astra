@@ -2,6 +2,7 @@ import { Box, Static, Text } from 'ink';
 import type { ConversationTurn, Segment } from '../agent/types.js';
 import { Header } from './Header.js';
 import { MarkdownText } from './MarkdownText.js';
+import { BRAND } from '../theme/brand.js';
 
 interface ResponseViewProps {
 	history: ConversationTurn[];
@@ -20,7 +21,7 @@ function renderSegment(seg: Segment, index: number, isLiveLast: boolean) {
 
 		case 'tool-call':
 			return (
-				<Text key={index} color="magenta" wrap="wrap">
+				<Text key={index} color={BRAND.orangeBright} wrap="wrap">
 					⚙ {seg.toolName}({seg.summary ?? JSON.stringify(seg.input)})
 				</Text>
 			);
@@ -73,21 +74,21 @@ export function ResponseView({ history, liveTurn, sessionKey }: ResponseViewProp
 							paddingLeft={2}
 							marginBottom={1}
 							borderStyle="single"
-							borderColor={turn.isSystemNotice ? 'cyan' : 'gray'}
+							borderColor={turn.isSystemNotice ? BRAND.orange : BRAND.blue}
 							borderLeft={true}
 							borderRight={false}
 							borderTop={false}
 							borderBottom={false}
 						>
 							<Box flexDirection="row" gap={1}>
-								<Text color="cyan" bold>
+								<Text color={BRAND.orangeBright} bold>
 									You:
 								</Text>
 								<Text wrap="wrap">{turn.userPrompt}</Text>
 							</Box>
 
 							<Box flexDirection="column" marginTop={1}>
-								<Text color={turn.isSystemNotice ? 'yellow' : 'green'} bold>
+								<Text color={turn.isSystemNotice ? BRAND.orange : BRAND.blueBright} bold>
 									{turn.isSystemNotice ? 'System:' : 'Astra:'}
 								</Text>
 								{turn.segments && turn.segments.length > 0 ? (
@@ -118,13 +119,13 @@ export function ResponseView({ history, liveTurn, sessionKey }: ResponseViewProp
 					flexDirection="column"
 					paddingLeft={2}
 					borderStyle="single"
-					borderColor="green"
+					borderColor={BRAND.blueBright}
 					borderLeft={true}
 					borderRight={false}
 					borderTop={false}
 					borderBottom={false}
 				>
-					<Text color="green" bold>
+					<Text color={BRAND.blueBright} bold>
 						Astra:
 					</Text>
 					{liveTurn.map((seg, i) =>

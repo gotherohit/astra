@@ -1,6 +1,7 @@
 import { Box, Text } from 'ink';
 import type { ActiveModelSummary } from '../agent/model.js';
 import type { AppStatus, SessionUsage } from '../agent/types.js';
+import { BRAND } from '../theme/brand.js';
 
 interface StatusBarProps {
 	model: ActiveModelSummary;
@@ -41,14 +42,14 @@ export function StatusBar({ model, cwd, usage, status, hasSummary }: StatusBarPr
 			justifyContent="space-between"
 		>
 			<Box gap={2}>
-				<Text color={model.modelId ? 'cyan' : 'yellow'}>{modelLabel}</Text>
+				<Text color={model.modelId ? BRAND.blueBright : BRAND.orangeBright}>{modelLabel}</Text>
 				<Text color="gray" dimColor>
 					{shortenPath(cwd)}
 				</Text>
 			</Box>
 			<Box gap={2}>
 				{hasSummary && (
-					<Text color="magenta" dimColor>
+					<Text color={BRAND.orange} dimColor>
 						[compacted]
 					</Text>
 				)}

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Box, Text, useInput } from 'ink';
 import TextInput from 'ink-text-input';
+import { BRAND } from '../theme/brand.js';
 
 interface PromptInputProps {
 	value: string;
@@ -58,8 +59,8 @@ export function PromptInput({
 
 	return (
 		<Box marginTop={1}>
-			<Text color="green" bold>
-				{'> '}
+			<Text color={BRAND.orange} bold>
+				{'❯ '}
 			</Text>
 			{isDisabled ? (
 				<Text color="gray" dimColor>
