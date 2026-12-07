@@ -73,6 +73,7 @@ export const editTool: AstraTool<EditInput> = {
 
 		const updated = parts.join(replacement);
 		try {
+			ctx.onBeforeFileModify?.(resolvedPath);
 			await writeFile(resolvedPath, updated, { encoding: 'utf-8', signal: ctx.signal });
 		} catch (err) {
 			const e = err as NodeJS.ErrnoException;

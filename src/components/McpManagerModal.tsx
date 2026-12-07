@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Box, Text } from 'ink';
 import SelectInput from 'ink-select-input';
 import Spinner from 'ink-spinner';
-import TextInput from 'ink-text-input';
 import {
 	GLOBAL_MCP_CONFIG_FILE,
 	removeGlobalMcpServer,
@@ -11,6 +10,7 @@ import {
 } from '../mcp/config.js';
 import type { McpManager, McpServerStatus } from '../mcp/manager.js';
 import { BRAND } from '../theme/brand.js';
+import { FormBox, type FormField } from './FormBox.js';
 
 interface McpManagerModalProps {
 	cwd: string;
@@ -20,16 +20,7 @@ interface McpManagerModalProps {
 	onDone: (notice?: string) => void;
 }
 
-type ModalStep =
-	| 'list'
-	| 'server-actions'
-	| 'add-type'
-	| 'add-name'
-	| 'add-stdio-cmd'
-	| 'add-stdio-args'
-	| 'add-http-url'
-	| 'add-http-auth'
-	| 'reloading';
+type ModalStep = 'list' | 'server-actions' | 'add-form' | 'reloading';
 
 const ADD_VALUE = '__add__';
 const RELOAD_VALUE = '__reload__';
@@ -49,12 +40,15 @@ export function McpManagerModal({
 }: McpManagerModalProps) {
 	const [step, setStep] = useState<ModalStep>('list');
 	const [selectedServer, setSelectedServer] = useState<McpServerStatus | null>(null);
-	const [addTransport, setAddTransport] = useState<'stdio' | 'http'>('http');
+
+	// Unified single-screen Add Form state
+	const [transport, setTransport] = useState<'http' | 'stdio'>('http');
 	const [serverName, setServerName] = useState('');
-	const [command, setCommand] = useState('');
-	const [argsInput, setArgsInput] = useState('');
 	const [urlInput, setUrlInput] = useState('');
 	const [authInput, setAuthInput] = useState('');
+	const [command, setCommand] = useState('');
+	const [argsInput, setArgsInput] = useState('');
+	const [cwdInput, setCwdInput] = useState('');
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
 	const runReloadAndFinish = async (summaryMsg: string) => {
@@ -67,6 +61,69 @@ export function McpManagerModal({
 		);
 	};
 
+	const handleFormSubmit = () => {
+		const cleanName = serverName.trim();
+		if (cleanName === '') {
+			setErrorMsg('Server name is required.');
+			return;
+		}
+
+		if (transport === 'http') {
+			const cleanUrl = urlInput.trim();
+			try {
+				const parsed = new URL(cleanUrl);
+				if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+					setErrorMsg('URL must start with http:// or https://');
+					return;
+				}
+			} catch {
+				setErrorMsg('Enter a valid http:// or https:// URL.');
+				return;
+			}
+
+			const token = authInput.trim();
+			saveGlobalMcpServer(cleanName, {
+				type: 'http',
+				url: cleanUrl,
+				...(token !== ''
+					? {
+							headers: {
+								Authorization: token.toLowerCase().startsWith('bearer ')
+									? token
+									: `Bearer ${token}`,
+							},
+						}
+					: {}),
+				enabled: true,
+			});
+			setErrorMsg(null);
+			void runReloadAndFinish(`Added HTTP/HTTPS MCP connector "${cleanName}".`);
+			return;
+		}
+
+		// stdio
+		const cleanCmd = command.trim();
+		if (cleanCmd === '') {
+			setErrorMsg('Command is required (e.g. npx, node, uvx, python).');
+			return;
+		}
+		const args = argsInput
+			.trim()
+			.split(/\s+/)
+			.filter((a) => a !== '');
+		const cleanCwd = cwdInput.trim();
+
+		saveGlobalMcpServer(cleanName, {
+			type: 'stdio',
+			command: cleanCmd,
+			args,
+			...(cleanCwd !== '' ? { cwd: cleanCwd } : {}),
+			enabled: true,
+		});
+		setErrorMsg(null);
+		void runReloadAndFinish(`Added local stdio MCP server "${cleanName}".`);
+	};
+
 	if (step === 'reloading') {
 		return (
 			<Box marginTop={1} gap={1}>
@@ -77,65 +134,92 @@ export function McpManagerModal({
 		);
 	}
 
-	if (step === 'list') {
-		const items = [
-			...statuses.map((s) => ({ label: statusBadge(s), value: `srv:${s.name}` })),
-			{ label: '+ Add MCP server / HTTP connector…', value: ADD_VALUE },
-			{ label: '↻ Reload all MCP connections', value: RELOAD_VALUE },
-			{ label: 'Close (Esc)', value: CLOSE_VALUE },
+	if (step === 'add-form') {
+		const fields: FormField[] = [
+			{
+				id: 'transport',
+				kind: 'select',
+				label: 'Transport',
+				value: transport,
+				options: [
+					{ label: 'HTTP / HTTPS (Streamable + SSE)', value: 'http' },
+					{ label: 'Local stdio command', value: 'stdio' },
+				],
+				onChange: (v) => {
+					setTransport(v as 'http' | 'stdio');
+					setErrorMsg(null);
+				},
+			},
+			{
+				id: 'name',
+				kind: 'text',
+				label: 'Name',
+				value: serverName,
+				placeholder: 'e.g. github, local-docs, filesystem',
+				onChange: setServerName,
+			},
+			...(transport === 'http'
+				? ([
+						{
+							id: 'url',
+							kind: 'text',
+							label: 'Endpoint URL',
+							value: urlInput,
+							placeholder: 'https://mcp.example.com/mcp or http://127.0.0.1:8080/mcp',
+							onChange: setUrlInput,
+						},
+						{
+							id: 'auth',
+							kind: 'text',
+							label: 'Auth Token',
+							value: authInput,
+							placeholder: 'optional (paste Bearer token or ${ENV_VAR})',
+							hint: 'Supports ${ENV_VAR} syntax so secrets stay out of ~/.astra/mcp.json',
+							onChange: setAuthInput,
+						},
+					] satisfies FormField[])
+				: ([
+						{
+							id: 'command',
+							kind: 'text',
+							label: 'Command',
+							value: command,
+							placeholder: 'e.g. npx, node, uvx, python',
+							onChange: setCommand,
+						},
+						{
+							id: 'args',
+							kind: 'text',
+							label: 'Arguments',
+							value: argsInput,
+							placeholder: 'e.g. -y @modelcontextprotocol/server-filesystem .',
+							onChange: setArgsInput,
+						},
+						{
+							id: 'cwd',
+							kind: 'text',
+							label: 'Working Dir',
+							value: cwdInput,
+							placeholder: 'optional (defaults to current workspace)',
+							onChange: setCwdInput,
+						},
+					] satisfies FormField[])),
 		];
 
 		return (
-			<Box
-				flexDirection="column"
-				borderStyle="round"
-				borderColor={BRAND.blue}
-				paddingX={2}
-				paddingY={1}
-				marginTop={1}
-			>
-				<Text bold color={BRAND.blueBright}>
-					MCP Servers &amp; Connectors
-				</Text>
-				<Text color="gray" dimColor>
-					Config: {GLOBAL_MCP_CONFIG_FILE} + {cwd}\.astra\mcp.json
-				</Text>
-				{statuses.length === 0 && (
-					<Text color="gray" dimColor>
-						No MCP servers configured yet. Add a local (stdio) or HTTP/HTTPS connector below.
-					</Text>
-				)}
-				<Box marginTop={1}>
-					<SelectInput
-						items={items}
-						limit={12}
-						onSelect={(item) => {
-							if (item.value === CLOSE_VALUE) {
-								onDone();
-								return;
-							}
-							if (item.value === RELOAD_VALUE) {
-								void runReloadAndFinish('Reloaded MCP servers.');
-								return;
-							}
-							if (item.value === ADD_VALUE) {
-								setServerName('');
-								setCommand('');
-								setArgsInput('');
-								setUrlInput('');
-								setAuthInput('');
-								setErrorMsg(null);
-								setStep('add-type');
-								return;
-							}
-							const name = item.value.slice(4);
-							const found = statuses.find((s) => s.name === name) ?? null;
-							setSelectedServer(found);
-							setStep('server-actions');
-						}}
-					/>
-				</Box>
-			</Box>
+			<FormBox
+				title="Add MCP Server / Connector"
+				subtitle={`Saved to ${GLOBAL_MCP_CONFIG_FILE} and connected immediately`}
+				fields={fields}
+				submitLabel="Save & Connect"
+				cancelLabel="Back"
+				error={errorMsg}
+				onSubmit={handleFormSubmit}
+				onCancel={() => {
+					setErrorMsg(null);
+					setStep('list');
+				}}
+			/>
 		);
 	}
 
@@ -219,185 +303,61 @@ export function McpManagerModal({
 		);
 	}
 
-	if (step === 'add-type') {
-		return (
-			<Box flexDirection="column" marginTop={1}>
-				<Text bold color={BRAND.blueBright}>
-					Select MCP connector transport:
-				</Text>
-				<SelectInput
-					items={[
-						{
-							label: 'HTTP / HTTPS MCP connector (Streamable HTTP + SSE fallback)',
-							value: 'http',
-						},
-						{
-							label: 'Local MCP server (stdio command, e.g. npx / node / python)',
-							value: 'stdio',
-						},
-						{ label: '← Back', value: 'back' },
-					]}
-					onSelect={(item) => {
-						if (item.value === 'back') {
-							setStep('list');
-							return;
-						}
-						setAddTransport(item.value as 'stdio' | 'http');
-						setStep('add-name');
-					}}
-				/>
-			</Box>
-		);
-	}
+	const items = [
+		...statuses.map((s) => ({ label: statusBadge(s), value: `srv:${s.name}` })),
+		{ label: '+ Add MCP server / HTTP connector…', value: ADD_VALUE },
+		{ label: '↻ Reload all MCP connections', value: RELOAD_VALUE },
+		{ label: 'Close (Esc)', value: CLOSE_VALUE },
+	];
 
-	if (step === 'add-name') {
-		return (
-			<Box flexDirection="column" marginTop={1}>
-				<Text bold color={BRAND.blueBright}>
-					Name this MCP server:
-				</Text>
-				{errorMsg && <Text color="red">{errorMsg}</Text>}
-				<Box>
-					<Text color={BRAND.orange}>{'❯ '}</Text>
-					<TextInput
-						value={serverName}
-						onChange={setServerName}
-						placeholder="e.g. github, postgres, local-docs"
-						onSubmit={(v) => {
-							const clean = v.trim();
-							if (clean === '') return;
-							setServerName(clean);
-							setErrorMsg(null);
-							setStep(addTransport === 'stdio' ? 'add-stdio-cmd' : 'add-http-url');
-						}}
-					/>
-				</Box>
-			</Box>
-		);
-	}
-
-	if (step === 'add-stdio-cmd') {
-		return (
-			<Box flexDirection="column" marginTop={1}>
-				<Text bold color={BRAND.blueBright}>
-					Executable command for &quot;{serverName}&quot;:
-				</Text>
-				<Box>
-					<Text color={BRAND.orange}>{'❯ '}</Text>
-					<TextInput
-						value={command}
-						onChange={setCommand}
-						placeholder="e.g. npx, node, uvx, python"
-						onSubmit={(v) => {
-							const clean = v.trim();
-							if (clean === '') return;
-							setCommand(clean);
-							setStep('add-stdio-args');
-						}}
-					/>
-				</Box>
-			</Box>
-		);
-	}
-
-	if (step === 'add-stdio-args') {
-		return (
-			<Box flexDirection="column" marginTop={1}>
-				<Text bold color={BRAND.blueBright}>
-					Arguments for &quot;{command}&quot; (space-separated, optional):
-				</Text>
-				<Box>
-					<Text color={BRAND.orange}>{'❯ '}</Text>
-					<TextInput
-						value={argsInput}
-						onChange={setArgsInput}
-						placeholder="e.g. -y @modelcontextprotocol/server-filesystem ."
-						onSubmit={(v) => {
-							const args = v
-								.trim()
-								.split(/\s+/)
-								.filter((a) => a !== '');
-							saveGlobalMcpServer(serverName, {
-								type: 'stdio',
-								command,
-								args,
-								enabled: true,
-							});
-							void runReloadAndFinish(`Added local stdio MCP server "${serverName}".`);
-						}}
-					/>
-				</Box>
-			</Box>
-		);
-	}
-
-	if (step === 'add-http-url') {
-		return (
-			<Box flexDirection="column" marginTop={1}>
-				<Text bold color={BRAND.blueBright}>
-					HTTP / HTTPS endpoint URL for &quot;{serverName}&quot;:
-				</Text>
-				{errorMsg && <Text color="red">{errorMsg}</Text>}
-				<Box>
-					<Text color={BRAND.orange}>{'❯ '}</Text>
-					<TextInput
-						value={urlInput}
-						onChange={setUrlInput}
-						placeholder="https://mcp.example.com/mcp or http://127.0.0.1:8080/mcp"
-						onSubmit={(v) => {
-							const clean = v.trim();
-							try {
-								const parsed = new URL(clean);
-								if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-									setErrorMsg('URL must start with http:// or https://');
-									return;
-								}
-							} catch {
-								setErrorMsg('Enter a valid http:// or https:// URL');
-								return;
-							}
-							setUrlInput(clean);
-							setErrorMsg(null);
-							setStep('add-http-auth');
-						}}
-					/>
-				</Box>
-			</Box>
-		);
-	}
-
-	// step === 'add-http-auth'
 	return (
-		<Box flexDirection="column" marginTop={1}>
+		<Box
+			flexDirection="column"
+			borderStyle="round"
+			borderColor={BRAND.blue}
+			paddingX={2}
+			paddingY={1}
+			marginTop={1}
+		>
 			<Text bold color={BRAND.blueBright}>
-				Optional Bearer token for &quot;{serverName}&quot; (press Enter to skip):
+				MCP Servers &amp; Connectors
 			</Text>
 			<Text color="gray" dimColor>
-				Tip: you can reference an env var like ${'{MY_MCP_TOKEN}'} so secrets stay out of mcp.json.
+				Config: {GLOBAL_MCP_CONFIG_FILE} + {cwd}\.astra\mcp.json
 			</Text>
-			<Box>
-				<Text color={BRAND.orange}>{'❯ '}</Text>
-				<TextInput
-					value={authInput}
-					onChange={setAuthInput}
-					placeholder="leave blank for no auth, or paste token / ${ENV_VAR}"
-					onSubmit={(v) => {
-						const token = v.trim();
-						saveGlobalMcpServer(serverName, {
-							type: 'http',
-							url: urlInput,
-							...(token !== ''
-								? {
-										headers: {
-											Authorization: token.toLowerCase().startsWith('bearer ')
-												? token
-												: `Bearer ${token}`,
-										},
-									}
-								: {}),
-							enabled: true,
-						});
-						void runReloadAndFinish(`Added HTTP/HTTPS MCP connector "${serverName}".`);
+			{statuses.length === 0 && (
+				<Text color="gray" dimColor>
+					No MCP servers configured yet. Add a local (stdio) or HTTP/HTTPS connector below.
+				</Text>
+			)}
+			<Box marginTop={1}>
+				<SelectInput
+					items={items}
+					limit={12}
+					onSelect={(item) => {
+						if (item.value === CLOSE_VALUE) {
+							onDone();
+							return;
+						}
+						if (item.value === RELOAD_VALUE) {
+							void runReloadAndFinish('Reloaded MCP servers.');
+							return;
+						}
+						if (item.value === ADD_VALUE) {
+							setServerName('');
+							setCommand('');
+							setArgsInput('');
+							setCwdInput('');
+							setUrlInput('');
+							setAuthInput('');
+							setErrorMsg(null);
+							setStep('add-form');
+							return;
+						}
+						const name = item.value.slice(4);
+						const found = statuses.find((s) => s.name === name) ?? null;
+						setSelectedServer(found);
+						setStep('server-actions');
 					}}
 				/>
 			</Box>

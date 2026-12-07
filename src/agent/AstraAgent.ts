@@ -15,6 +15,7 @@ import {
 	type ToolContext,
 } from './tools/index.js';
 import { PermissionManager, type PermissionPromptHandler } from './permissions.js';
+import { CheckpointManager } from './checkpoints.js';
 import { buildBoundedMessages, truncateForModel } from './context.js';
 import type { StreamProviderOptions } from './effort.js';
 import { isUnsupportedProviderOptionError } from './errors.js';
@@ -61,9 +62,14 @@ function isAbortError(err: unknown): boolean {
 
 export class AstraAgent {
 	readonly permissions: PermissionManager;
+	readonly checkpoints: CheckpointManager;
 
-	constructor(permissions: PermissionManager = new PermissionManager()) {
+	constructor(
+		permissions: PermissionManager = new PermissionManager(),
+		checkpoints: CheckpointManager = new CheckpointManager(),
+	) {
 		this.permissions = permissions;
+		this.checkpoints = checkpoints;
 	}
 
 	private async step(
@@ -214,6 +220,7 @@ export class AstraAgent {
 		let usage: LanguageModelUsage | undefined;
 		let lastText = '';
 		let activeProviderOptions = options.providerOptions;
+		this.checkpoints.beginTurn(input.prompt);
 
 		try {
 			for (let stepNum = 0; stepNum < maxSteps; stepNum++) {
@@ -274,7 +281,12 @@ export class AstraAgent {
 					};
 				}
 
-				const toolCtx: ToolContext = { cwd, signal: options.signal };
+				const toolCtx: ToolContext = {
+					cwd,
+					signal: options.signal,
+					model: options.model,
+					onBeforeFileModify: (absPath) => this.checkpoints.recordBeforeWrite(absPath),
+				};
 				const toolResults = await this.executeToolCalls(
 					step.toolCalls,
 					toolCtx,
@@ -305,6 +317,8 @@ export class AstraAgent {
 				};
 			}
 			throw err;
+		} finally {
+			this.checkpoints.commitTurn();
 		}
 	}
 

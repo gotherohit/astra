@@ -11,6 +11,9 @@ export type SlashCommand =
 	| { kind: 'new' }
 	| { kind: 'clear' }
 	| { kind: 'compact'; focus?: string }
+	| { kind: 'undo' }
+	| { kind: 'diff' }
+	| { kind: 'status' }
 	| { kind: 'usage' }
 	| { kind: 'permissions'; reset: boolean }
 	| { kind: 'update' }
@@ -72,6 +75,24 @@ export const COMMAND_CATALOG: readonly SlashSuggestion[] = [
 		command: '/compact',
 		usage: '/compact [focus]',
 		description: 'Compact older turns into structured working memory',
+		kind: 'command',
+	},
+	{
+		command: '/undo',
+		usage: '/undo',
+		description: 'Revert file edits/writes from the last agent turn',
+		kind: 'command',
+	},
+	{
+		command: '/diff',
+		usage: '/diff',
+		description: 'Show git status and uncommitted diff summary',
+		kind: 'command',
+	},
+	{
+		command: '/status',
+		usage: '/status',
+		description: 'Show model, effort, MCP, skills, checkpoints, and usage',
 		kind: 'command',
 	},
 	{
@@ -197,6 +218,12 @@ export function parseSlashCommand(input: string): SlashCommand | null {
 			return { kind: 'clear' };
 		case '/compact':
 			return rest !== '' ? { kind: 'compact', focus: rest } : { kind: 'compact' };
+		case '/undo':
+			return { kind: 'undo' };
+		case '/diff':
+			return { kind: 'diff' };
+		case '/status':
+			return { kind: 'status' };
 		case '/usage':
 		case '/cost':
 			return { kind: 'usage' };
@@ -222,7 +249,8 @@ export const HELP_TEXT = [
 	'',
 	'Shortcuts:',
 	'  /                    Open live command & skill menu',
-	'  Up / Down            Navigate menu (when typing /) or cycle prompt history',
+	'  @                    Open live workspace file picker (@file mentions)',
+	'  Up / Down            Navigate menu or cycle saved prompt history',
 	'  Tab                  Autocomplete selected command or skill',
 	'  Esc                  Cancel active generation or close menu/dialog',
 	'  Ctrl+C               Exit Astra',

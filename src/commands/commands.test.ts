@@ -37,6 +37,9 @@ describe('parseSlashCommand', () => {
 			kind: 'compact',
 			focus: 'focus on auth',
 		});
+		expect(parseSlashCommand('/undo')).toEqual({ kind: 'undo' });
+		expect(parseSlashCommand('/diff')).toEqual({ kind: 'diff' });
+		expect(parseSlashCommand('/status')).toEqual({ kind: 'status' });
 		expect(parseSlashCommand('/usage')).toEqual({ kind: 'usage' });
 		expect(parseSlashCommand('/permissions')).toEqual({ kind: 'permissions', reset: false });
 		expect(parseSlashCommand('/permissions reset')).toEqual({ kind: 'permissions', reset: true });

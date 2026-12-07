@@ -16,14 +16,17 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - `edit` — Surgical search-and-replace editing with uniqueness checks and optional `replaceAll`.
   - `bash` — Shell execution with timeout, output caps, exit codes, and cancellation.
   - `web_fetch` — Public HTTP/HTTPS page fetcher with HTML-to-text cleanup and SSRF protection blocking local/private network addresses.
+  - `load_skill` — Loads full `SKILL.md` instructions on demand.
+  - `delegate_research` — Runs an isolated read-only research subagent (up to 10 steps) so large codebase investigations don't bloat the main context window.
 - **MCP Servers & Connectors (Local stdio + HTTP/HTTPS)**
   - Supports **local stdio MCP servers** (`command`, `args`, `env`) and **local/remote HTTP & HTTPS MCP connectors** (modern Streamable HTTP with automatic SSE fallback + Bearer/`${ENV_VAR}` headers).
   - Standard `mcpServers` JSON format in `~/.astra/mcp.json` (global) and `<workspace>/.astra/mcp.json` (project-scoped overrides).
   - Manage, add, enable/disable, or reload connectors interactively with `/mcp` — all MCP tools run through Astra's permission prompt and work across every LLM provider.
-- **Agent Skills (`SKILL.md`) & Interactive `/` Command Palette**
+- **Agent Skills (`SKILL.md`), `@file` Mentions & Unified Form Dialogs**
   - Discovers `SKILL.md` skills from `~/.astra/skills/`, `~/.agents/skills/`, and `<workspace>/.astra/skills/` (compatible with Claude Code / Agent Skills format).
-  - Typing `/` opens a live filterable command & skill dropdown (`↑/↓` navigate, `Tab` autocomplete, `Enter` run, `Esc` dismiss).
-  - Invoke skills directly via `/<skill-name> [instructions]`, let Astra load them progressively via `load_skill`, or scaffold new skills with `/skills create <name>`.
+  - Typing `/` opens a live filterable command & skill dropdown; typing `@` opens a live workspace file picker to attach file context cleanly into any prompt.
+  - All-in-one single-screen form popups for `/config` and `/mcp` (switch fields with `↑/↓`/`Tab`, cycle options with `←/→`, edit any field freely before saving).
+  - Automatic file checkpoints before every `edit`/`write` — revert the last agent turn anytime with `/undo`, inspect changes with `/diff`, or run one-shot scripts with `astra -p "..."`.
 - **Permission & Safety Gate**
   - Interactive approval prompts (**Allow once**, **Allow for this session**, **Deny**) for mutating/network tools and out-of-workspace file access.
   - Escalates destructive shell commands and out-of-workspace writes to high risk (never auto-approved by session allow).
@@ -91,11 +94,13 @@ On first launch, run `/config` inside Astra to choose a provider, select or ente
 ## CLI Usage
 
 ```bash
-astra                 # Launch the interactive terminal harness
-astra --resume, -r    # Pick and resume a saved session in the current folder
-astra update          # Update @gotherohit/astra to the latest version
-astra --version       # Show installed version
-astra --help          # Show CLI help
+astra                       # Launch the interactive terminal harness
+astra -p "<prompt>"         # One-shot / headless CLI mode (supports piped stdin)
+astra -p "<prompt>" --yes   # One-shot mode allowing non-destructive tools
+astra --resume, -r          # Pick and resume a saved session in the current folder
+astra update                # Update @gotherohit/astra to the latest version
+astra --version             # Show installed version
+astra --help                # Show CLI help
 ```
 
 ## Slash Commands & Shortcuts
@@ -111,6 +116,9 @@ astra --help          # Show CLI help
 | `/resume` | Pick and resume any saved session in the current folder (alias: `/sessions`) |
 | `/new` | Start a fresh session while keeping prior sessions saved |
 | `/compact [focus]` | Compact older turns into structured working memory (keeps recent turns) |
+| `/undo` | Revert all file edits/writes from the most recent agent turn |
+| `/diff` | Show git status and uncommitted diff summary |
+| `/status` | Show workspace dashboard (model, effort, MCP, skills, checkpoints, usage) |
 | `/usage` | Show session token usage and turn count |
 | `/permissions [reset]` | View or clear session-approved tools |
 | `/update` | Check npm for a newer version of Astra |

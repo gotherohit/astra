@@ -1,8 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
-import SelectInput from 'ink-select-input';
 import Spinner from 'ink-spinner';
-import TextInput from 'ink-text-input';
 import {
 	fetchOpenAICompatibleModels,
 	loadRegistry,
@@ -10,26 +8,14 @@ import {
 } from '../config/registry.js';
 import { getAvailableModels, loadConfig, saveConfig } from '../config/config.js';
 import { createCredentialStore } from '../config/credentials/index.js';
+import { BRAND } from '../theme/brand.js';
+import { FormBox, type FormField } from './FormBox.js';
 
 const CUSTOM_MODEL_VALUE = '__custom__';
 
-type WizardStep =
-	| 'loading'
-	| 'selectProvider'
-	| 'loadingModels'
-	| 'selectModel'
-	| 'enterCustomModel'
-	| 'keySource'
-	| 'enterApiKey'
-	| 'saved';
-
-interface Item {
-	label: string;
-	value: string;
-}
-
 interface ConfigWizardProps {
-	onSaved?: () => void;
+	onSaved?: (notice?: string) => void;
+	onCancel?: () => void;
 }
 
 function saveSelection(providerId: string, model: string, saveAsCustom: boolean): void {
@@ -50,247 +36,219 @@ function saveSelection(providerId: string, model: string, saveAsCustom: boolean)
 	saveConfig(config);
 }
 
-async function persistProvider(
-	providerId: string,
-	model: string,
-	apiKey: string | null,
-	saveAsCustom: boolean,
-): Promise<void> {
-	saveSelection(providerId, model, saveAsCustom);
-	if (apiKey !== null && apiKey !== '') {
-		const store = createCredentialStore('plain');
-		await store.set(providerId, apiKey);
-	}
-}
-
-export function ConfigWizard({ onSaved }: ConfigWizardProps) {
-	const [step, setStep] = useState<WizardStep>('loading');
+/**
+ * Unified single-screen provider, model, and API key configuration dialog.
+ * All options are visible and editable together without restarting a multi-step tunnel.
+ */
+export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
+	const [loading, setLoading] = useState(true);
 	const [registry, setRegistry] = useState<Registry | null>(null);
 	const [providerId, setProviderId] = useState<string>('');
-	const [availableModels, setAvailableModels] = useState<string[]>([]);
-	const [model, setModel] = useState<string>('');
-	const [customModelInput, setCustomModelInput] = useState<string>('');
-	const [isCustomModel, setIsCustomModel] = useState<boolean>(false);
-	const [apiKey, setApiKey] = useState<string>('');
+	const [modelsByProvider, setModelsByProvider] = useState<Record<string, string[]>>({});
+	const [selectedModel, setSelectedModel] = useState<string>('');
+	const [customModel, setCustomModel] = useState<string>('');
+	const [keySource, setKeySource] = useState<'env' | 'stored' | 'keep'>('stored');
+	const [apiKeyInput, setApiKeyInput] = useState<string>('');
+	const [hasStoredKey, setHasStoredKey] = useState<boolean>(false);
+	const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-	useEffect(() => {
-		async function load() {
-			const reg = await loadRegistry();
-			setRegistry(reg);
-			setStep('selectProvider');
-		}
-		void load();
-	}, []);
+	const initProviderFields = async (reg: Registry, pid: string) => {
+		const config = loadConfig();
+		const prov = reg.providers[pid];
+		const pc = config.providers[pid];
+		if (!prov) return;
 
-	const proceedAfterModel = (
-		selectedProviderId: string,
-		selectedModel: string,
-		custom: boolean,
-	) => {
-		setModel(selectedModel);
-		setIsCustomModel(custom);
-		const provider = registry?.providers[selectedProviderId];
-		if (!provider || !provider.requiresApiKey) {
-			void persistProvider(selectedProviderId, selectedModel, null, custom).then(() => {
-				onSaved?.();
-				setStep('saved');
-			});
-			return;
+		let list = getAvailableModels(prov.models, pc);
+		if (prov.sdkAdapter === 'openai-compatible' && prov.baseUrl && !prov.requiresApiKey) {
+			const discovered = await fetchOpenAICompatibleModels(prov.baseUrl);
+			list = [...new Set([...discovered, ...list])];
 		}
-		const envPresent = provider.envVar !== '' && !!process.env[provider.envVar];
-		setStep(envPresent ? 'keySource' : 'enterApiKey');
+
+		setModelsByProvider((prev) => ({ ...prev, [pid]: list }));
+
+		const currentModel = pc?.selectedModel ?? list[0] ?? CUSTOM_MODEL_VALUE;
+		if (list.includes(currentModel)) {
+			setSelectedModel(currentModel);
+			setCustomModel('');
+		} else {
+			setSelectedModel(CUSTOM_MODEL_VALUE);
+			setCustomModel(currentModel === CUSTOM_MODEL_VALUE ? '' : currentModel);
+		}
+
+		const envPresent = prov.envVar !== '' && Boolean(process.env[prov.envVar]);
+		const store = createCredentialStore('plain');
+		const existingStored = (await store.get(pid)) !== null;
+		setHasStoredKey(existingStored);
+		setApiKeyInput('');
+
+		if (envPresent) {
+			setKeySource('env');
+		} else if (existingStored) {
+			setKeySource('keep');
+		} else {
+			setKeySource('stored');
+		}
 	};
 
-	if (step === 'loading' || registry === null) {
-		return (
-			<Box marginTop={1}>
-				<Text color="yellow">
-					<Spinner type="dots" /> Loading providers...
-				</Text>
-			</Box>
-		);
-	}
+	useEffect(() => {
+		let active = true;
+		async function load() {
+			const reg = await loadRegistry();
+			if (!active) return;
+			const config = loadConfig();
+			const providerIds = Object.keys(reg.providers);
+			const initialProvider =
+				config.activeProvider && reg.providers[config.activeProvider]
+					? config.activeProvider
+					: (providerIds[0] ?? 'openai');
 
-	if (step === 'loadingModels') {
-		return (
-			<Box marginTop={1}>
-				<Text color="yellow">
-					<Spinner type="dots" /> Checking available models...
-				</Text>
-			</Box>
-		);
-	}
-
-	if (step === 'selectProvider') {
-		const items: Item[] = Object.entries(registry.providers).map(([id, info]) => ({
-			label: info.name,
-			value: id,
-		}));
-		return (
-			<Box flexDirection="column" marginTop={1}>
-				<Text bold color="cyan">
-					Select a provider:
-				</Text>
-				<SelectInput
-					items={items}
-					onSelect={async (item) => {
-						setProviderId(item.value);
-						const prov = registry.providers[item.value];
-						if (prov === undefined) {
-							setStep('selectModel');
-							return;
-						}
-						const config = loadConfig();
-						let merged = getAvailableModels(prov.models, config.providers[item.value]);
-
-						if (
-							prov.sdkAdapter === 'openai-compatible' &&
-							prov.baseUrl &&
-							!prov.requiresApiKey
-						) {
-							setStep('loadingModels');
-							const discovered = await fetchOpenAICompatibleModels(prov.baseUrl);
-							const combined = new Set([...discovered, ...merged]);
-							merged = [...combined];
-						}
-
-						setAvailableModels(merged);
-						if (merged.length === 0) {
-							setStep('enterCustomModel');
-						} else {
-							setStep('selectModel');
-						}
-					}}
-				/>
-			</Box>
-		);
-	}
-
-	if (step === 'selectModel') {
-		const provider = registry.providers[providerId];
-		if (provider === undefined) {
-			return <Text color="red">Provider not found. Press Esc to go back.</Text>;
+			setRegistry(reg);
+			setProviderId(initialProvider);
+			await initProviderFields(reg, initialProvider);
+			if (active) setLoading(false);
 		}
-		const items: Item[] = [
-			...availableModels.map((m) => ({ label: m, value: m })),
-			{ label: '+ Enter custom model ID…', value: CUSTOM_MODEL_VALUE },
-		];
+		void load();
+		return () => {
+			active = false;
+		};
+	}, []);
+
+	if (loading || registry === null) {
 		return (
-			<Box flexDirection="column" marginTop={1}>
-				<Text bold color="cyan">
-					Select a model for {provider.name}:
+			<Box marginTop={1}>
+				<Text color={BRAND.orangeBright}>
+					<Spinner type="dots" /> Loading providers…
 				</Text>
-				<SelectInput
-					items={items}
-					onSelect={(item) => {
-						if (item.value === CUSTOM_MODEL_VALUE) {
-							setCustomModelInput('');
-							setStep('enterCustomModel');
-							return;
-						}
-						proceedAfterModel(providerId, item.value, false);
-					}}
-				/>
 			</Box>
 		);
 	}
 
-	if (step === 'enterCustomModel') {
-		const provider = registry.providers[providerId];
-		return (
-			<Box flexDirection="column" marginTop={1}>
-				<Text bold color="cyan">
-					Enter model ID for {provider?.name ?? providerId}:
-				</Text>
-				<Text color="gray" dimColor>
-					Any model supported by this provider&apos;s API works (saved locally to ~/.astra/config.json).
-				</Text>
-				<Box marginTop={1}>
-					<Text color="green">{'> '}</Text>
-					<TextInput
-						value={customModelInput}
-						onChange={setCustomModelInput}
-						placeholder="e.g. gpt-6.2-sol, gemini-4-neon, deepseek-v4-pro, llama3.3"
-						onSubmit={(value) => {
-							const trimmed = value.trim();
-							if (trimmed === '') return;
-							proceedAfterModel(providerId, trimmed, true);
-						}}
-					/>
-				</Box>
-			</Box>
-		);
-	}
+	const provider = registry.providers[providerId];
+	const providerOptions = Object.entries(registry.providers).map(([id, info]) => ({
+		label: info.name,
+		value: id,
+	}));
 
-	if (step === 'keySource') {
-		const provider = registry.providers[providerId];
-		const envVar = provider?.envVar ?? '';
-		const items: Item[] = [
-			{ label: `Use environment variable (${envVar})`, value: 'env' },
-			{ label: 'Enter & store an API key', value: 'enter' },
-		];
-		return (
-			<Box flexDirection="column" marginTop={1}>
-				<Text bold color="cyan">
-					Found {envVar} in your environment
-				</Text>
-				<Text color="gray" dimColor>
-					Astra can use it directly — storing a key is optional.
-				</Text>
-				<SelectInput
-					items={items}
-					onSelect={async (item) => {
-						if (item.value === 'env') {
-							await persistProvider(providerId, model, null, isCustomModel);
-							onSaved?.();
-							setStep('saved');
-						} else {
-							setStep('enterApiKey');
-						}
-					}}
-				/>
-			</Box>
-		);
-	}
+	const availableModels = modelsByProvider[providerId] ?? provider?.models ?? [];
+	const modelOptions = [
+		...availableModels.map((m) => ({ label: m, value: m })),
+		{ label: '+ Enter custom model ID…', value: CUSTOM_MODEL_VALUE },
+	];
 
-	if (step === 'enterApiKey') {
-		const provider = registry.providers[providerId];
-		return (
-			<Box flexDirection="column" marginTop={1}>
-				<Text bold color="cyan">
-					Enter API Key for {provider?.name ?? providerId}:
-				</Text>
-				<Box>
-					<Text color="green">{'> '}</Text>
-					<TextInput
-						value={apiKey}
-						onChange={setApiKey}
-						mask="*"
-						placeholder="paste key (hidden)"
-						onSubmit={async (value) => {
-							const trimmed = value.trim();
-							if (trimmed === '') return;
-							await persistProvider(providerId, model, trimmed, isCustomModel);
-							onSaved?.();
-							setStep('saved');
-						}}
-					/>
-				</Box>
-				<Text color="gray" dimColor>
-					Stored in plain text at ~/.astra/astra-cred.json
-				</Text>
-			</Box>
-		);
-	}
+	const envVar = provider?.envVar ?? '';
+	const envPresent = envVar !== '' && Boolean(process.env[envVar]);
+
+	const keySourceOptions = [
+		...(envPresent ? [{ label: `Use env var (${envVar})`, value: 'env' }] : []),
+		...(hasStoredKey ? [{ label: 'Keep existing stored key', value: 'keep' }] : []),
+		{ label: 'Enter & save new API key', value: 'stored' },
+	];
+
+	const fields: FormField[] = [
+		{
+			id: 'provider',
+			kind: 'select',
+			label: 'Provider',
+			value: providerId,
+			options: providerOptions,
+			onChange: (nextPid) => {
+				setProviderId(nextPid);
+				setErrorMsg(null);
+				void initProviderFields(registry, nextPid);
+			},
+		},
+		{
+			id: 'model',
+			kind: 'select',
+			label: 'Model',
+			value: selectedModel,
+			options: modelOptions,
+			onChange: (nextModel) => {
+				setSelectedModel(nextModel);
+				setErrorMsg(null);
+			},
+		},
+		...(selectedModel === CUSTOM_MODEL_VALUE
+			? ([
+					{
+						id: 'customModel',
+						kind: 'text',
+						label: 'Custom Model',
+						value: customModel,
+						placeholder: 'e.g. gpt-6.2-sol, gemini-4-neon, llama3.3',
+						hint: 'Saved locally to ~/.astra/config.json — works with any provider model ID',
+						onChange: setCustomModel,
+					},
+				] satisfies FormField[])
+			: []),
+		...(provider?.requiresApiKey
+			? ([
+					{
+						id: 'keySource',
+						kind: 'select',
+						label: 'API Key Mode',
+						value: keySource,
+						options: keySourceOptions,
+						onChange: (v) => {
+							setKeySource(v as 'env' | 'stored' | 'keep');
+							setErrorMsg(null);
+						},
+					},
+					...(keySource === 'stored'
+						? ([
+								{
+									id: 'apiKey',
+									kind: 'text',
+									label: 'API Key',
+									value: apiKeyInput,
+									mask: '*',
+									placeholder: `paste ${provider.name} API key (hidden)`,
+									hint: 'Saved with user-only permissions at ~/.astra/astra-cred.json',
+									onChange: setApiKeyInput,
+								},
+							] satisfies FormField[])
+						: []),
+				] satisfies FormField[])
+			: []),
+	];
+
+	const handleSubmit = async () => {
+		const isCustom = selectedModel === CUSTOM_MODEL_VALUE;
+		const finalModel = (isCustom ? customModel : selectedModel).trim();
+		if (finalModel === '') {
+			setErrorMsg('Please select a model or enter a custom model ID.');
+			return;
+		}
+
+		if (provider?.requiresApiKey && keySource === 'stored') {
+			const trimmedKey = apiKeyInput.trim();
+			if (trimmedKey === '') {
+				setErrorMsg(`Please enter an API key for ${provider.name} (or switch API Key Mode).`);
+				return;
+			}
+			const store = createCredentialStore('plain');
+			await store.set(providerId, trimmedKey);
+		}
+
+		saveSelection(providerId, finalModel, isCustom);
+		setErrorMsg(null);
+		onSaved?.(`Active model configured: "${providerId}/${finalModel}".`);
+	};
 
 	return (
-		<Box flexDirection="column" marginTop={1}>
-			<Text color="green">
-				✓ Saved. &quot;{providerId}/{model}&quot; is now active.
-			</Text>
-			<Text color="gray" dimColor>
-				Press Esc to return.
-			</Text>
-		</Box>
+		<FormBox
+			title="Configure Provider & Model"
+			subtitle="All settings in one place — switch providers with ←/→"
+			fields={fields}
+			submitLabel="Save Configuration"
+			cancelLabel="Cancel"
+			error={errorMsg}
+			onSubmit={() => {
+				void handleSubmit();
+			}}
+			onCancel={() => {
+				onCancel?.();
+			}}
+		/>
 	);
 }

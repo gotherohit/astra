@@ -3,16 +3,19 @@ import { render } from 'ink';
 import { App } from './App.js';
 import { PACKAGE_META } from './meta.js';
 import { runSelfUpdate } from './updater/index.js';
+import { runHeadless } from './cli/headless.js';
 
 const CLI_HELP = `${PACKAGE_META.name} v${PACKAGE_META.version}
 An agentic terminal UI harness built with React + Ink.
 
 Usage:
-  astra                 Launch the interactive terminal harness
-  astra --resume, -r    Pick and resume a saved session in the current folder
-  astra update          Update to the latest version from npm
-  astra --version, -v   Show installed version
-  astra --help, -h      Show this help message`;
+  astra                       Launch the interactive terminal harness
+  astra -p "<prompt>"         Run a single one-shot prompt (supports piped stdin)
+  astra -p "<prompt>" --yes   One-shot mode with non-destructive tool approval
+  astra --resume, -r          Pick and resume a saved session in the current folder
+  astra update                Update to the latest version from npm
+  astra --version, -v         Show installed version
+  astra --help, -h            Show this help message`;
 
 async function main() {
 	const args = process.argv.slice(2);
@@ -32,6 +35,21 @@ async function main() {
 		const force = args.includes('--force') || args.includes('-f');
 		const exitCode = await runSelfUpdate({ force });
 		process.exitCode = exitCode;
+		return;
+	}
+
+	if (first === '-p' || first === '--print' || first === '--prompt') {
+		const allowAllTools = args.includes('--yes') || args.includes('-y');
+		const promptParts = args
+			.slice(1)
+			.filter((a) => a !== '--yes' && a !== '-y');
+		const prompt = promptParts.join(' ').trim();
+		if (prompt === '') {
+			console.error('Error: Missing prompt text.\nExample: astra -p "Explain src/App.tsx"');
+			process.exitCode = 1;
+			return;
+		}
+		process.exitCode = await runHeadless({ prompt, allowAllTools });
 		return;
 	}
 

@@ -11,6 +11,8 @@ import { AstraAgent } from './agent/AstraAgent.js';
 import { compactConversation, shouldAutoCompact } from './agent/context.js';
 import { buildProviderOptions } from './agent/effort.js';
 import { formatAgentError } from './agent/errors.js';
+import { getWorkspaceGitDiff } from './agent/gitDiff.js';
+import { expandFileMentions, listWorkspaceFiles } from './agent/mentions.js';
 import {
 	buildActiveModel,
 	getActiveModelSummary,
@@ -98,6 +100,9 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 	const [updateNotice, setUpdateNotice] = useState<string | null>(null);
 	const [mcpStatuses, setMcpStatuses] = useState<McpServerStatus[]>([]);
 	const [skills, setSkills] = useState<SkillInfo[]>(() => discoverSkills({ cwd }));
+	const [workspaceFiles, setWorkspaceFiles] = useState<string[]>(() =>
+		listWorkspaceFiles(cwd),
+	);
 
 	const abortRef = useRef<AbortController | null>(null);
 
@@ -445,6 +450,54 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 						return;
 					}
 
+					case 'undo': {
+						const undone = agent.checkpoints.undoLast();
+						if (!undone) {
+							appendNotice(trimmed, 'Nothing to undo — no file edits recorded in this session.');
+							return;
+						}
+						setWorkspaceFiles(listWorkspaceFiles(cwd));
+						const lines: string[] = [
+							`Reverted turn: "${undone.checkpoint.label}"`,
+						];
+						if (undone.restored.length > 0) {
+							lines.push(`- Restored (${undone.restored.length}): ${undone.restored.join(', ')}`);
+						}
+						if (undone.removed.length > 0) {
+							lines.push(`- Removed created file(s) (${undone.removed.length}): ${undone.removed.join(', ')}`);
+						}
+						if (undone.errors.length > 0) {
+							lines.push(`- Errors: ${undone.errors.join('; ')}`);
+						}
+						lines.push(`Remaining undo checkpoints: ${agent.checkpoints.getCount()}`);
+						appendNotice(trimmed, lines.join('\n'));
+						return;
+					}
+
+					case 'diff':
+						appendNotice(trimmed, getWorkspaceGitDiff(cwd));
+						return;
+
+					case 'status': {
+						const connectedMcp = mcpStatuses.filter((s) => s.state === 'connected');
+						const totalMcpTools = connectedMcp.reduce((sum, s) => sum + s.toolCount, 0);
+						appendNotice(
+							trimmed,
+							[
+								'Astra Workspace Status:',
+								`- Model: ${modelSummary.providerId && modelSummary.modelId ? `${modelSummary.providerId}/${modelSummary.modelId}` : 'unconfigured (run /config)'}`,
+								`- Reasoning effort: ${modelSummary.supportsEffort ? effort : 'n/a (uses model default)'}`,
+								`- Workspace: ${cwd}`,
+								`- Session: ${sessionId.slice(0, 8)} (${sessionUsage.turns} turns, ${sessionUsage.totalTokens.toLocaleString()} tokens)`,
+								`- Context: ${compactedSummary ? 'compacted working memory active' : 'standard'}`,
+								`- Undo checkpoints: ${agent.checkpoints.getCount()}`,
+								`- MCP connectors: ${connectedMcp.length}/${mcpStatuses.length} connected (${totalMcpTools} tools)`,
+								`- Skills loaded: ${skills.length}`,
+							].join('\n'),
+						);
+						return;
+					}
+
 					case 'compact': {
 						const realTurns = history.filter((t) => !t.isSystemNotice);
 						if (realTurns.length === 0) {
@@ -567,16 +620,33 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 				}
 			}
 
+			// --- Expand @file mentions in prompt ---
+			const mentionRes = expandFileMentions(promptToSend, cwd);
+			promptToSend = mentionRes.prompt;
+
+			const initialNotices: Segment[] = [];
+			if (activatedSkillNotice) {
+				initialNotices.push({ type: 'notice', message: activatedSkillNotice });
+			}
+			if (mentionRes.attachedFiles.length > 0) {
+				initialNotices.push({
+					type: 'notice',
+					message: `Attached ${mentionRes.attachedFiles.length} file(s): ${mentionRes.attachedFiles.join(', ')}`,
+				});
+			}
+			if (mentionRes.missingFiles.length > 0) {
+				initialNotices.push({
+					type: 'notice',
+					message: `Could not attach: ${mentionRes.missingFiles.join(', ')}`,
+				});
+			}
+
 			// --- Normal agent prompt (or activated /<skill>) ---
 			setStatus('running');
 			setActivePrompt(displayPrompt);
 			setActivity({ phase: 'connecting', step: 1 });
 			setRunStartedAt(Date.now());
-			setLiveTurn(
-				activatedSkillNotice
-					? [{ type: 'notice', message: activatedSkillNotice }]
-					: [],
-			);
+			setLiveTurn(initialNotices);
 
 			let active;
 			try {
@@ -668,9 +738,10 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 					id: crypto.randomUUID(),
 					userPrompt: displayPrompt,
 					agentResponse: output.response,
-					segments: activatedSkillNotice
-						? [{ type: 'notice', message: activatedSkillNotice }, ...output.segments]
-						: output.segments,
+					segments:
+						initialNotices.length > 0
+							? [...initialNotices, ...output.segments]
+							: output.segments,
 					usage: output.usage,
 					durationMs: output.durationMs,
 					timestamp: new Date(),
@@ -688,6 +759,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 
 				setHistory(nextHistory);
 				setSessionUsage(nextUsage);
+				setWorkspaceFiles(listWorkspaceFiles(cwd));
 
 				// Auto-persist session for this workspace folder
 				saveSession({
@@ -761,12 +833,25 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 						isDisabled={status === 'running'}
 						promptHistory={promptHistory}
 						skills={skills}
+						workspaceFiles={workspaceFiles}
 						onChange={setCurrentPrompt}
 						onSubmit={handleSubmit}
 					/>
 				)}
 
-			{status === 'configuring' && <ConfigWizard onSaved={refreshModelSummary} />}
+			{status === 'configuring' && (
+				<ConfigWizard
+					onSaved={(notice) => {
+						refreshModelSummary();
+						if (notice) appendNotice('/config', notice);
+						setStatus('idle');
+					}}
+					onCancel={() => {
+						refreshModelSummary();
+						setStatus('idle');
+					}}
+				/>
+			)}
 
 			{status === 'selecting-model' && (
 				<ModelPicker

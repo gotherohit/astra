@@ -1,4 +1,4 @@
-import { tool, type ToolSet } from 'ai';
+import { tool, type LanguageModel, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { readTool } from './read.js';
 import { globTool } from './glob.js';
@@ -8,10 +8,13 @@ import { editTool } from './edit.js';
 import { bashTool } from './bash.js';
 import { webFetchTool } from './webFetch.js';
 import { loadSkillTool } from './loadSkill.js';
+import { delegateResearchTool } from './delegateResearch.js';
 
 export interface ToolContext {
 	cwd: string;
 	signal?: AbortSignal;
+	model?: LanguageModel;
+	onBeforeFileModify?: (absPath: string) => void;
 }
 
 export interface AstraTool<TInput = unknown> {
@@ -34,6 +37,7 @@ export const toolRegistry: Record<string, AstraTool<any>> = {
 	[bashTool.name]: bashTool,
 	[webFetchTool.name]: webFetchTool,
 	[loadSkillTool.name]: loadSkillTool,
+	[delegateResearchTool.name]: delegateResearchTool,
 };
 
 export function getTool(name: string): AstraTool<any> | undefined {

@@ -28,6 +28,7 @@ export const writeTool: AstraTool<WriteInput> = {
 	run: async ({ filePath, content }: WriteInput, ctx: ToolContext): Promise<string> => {
 		const resolvedPath = resolveToolPath(filePath, ctx.cwd);
 		try {
+			ctx.onBeforeFileModify?.(resolvedPath);
 			await mkdir(dirname(resolvedPath), { recursive: true });
 			await writeFile(resolvedPath, content, { encoding: 'utf-8', signal: ctx.signal });
 			const lineCount = content === '' ? 0 : content.split('\n').length;
