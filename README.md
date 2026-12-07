@@ -5,7 +5,7 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
 ## Features
 
 - **Multi-Provider & Custom Models**
-  - Supports **OpenAI**, **Anthropic**, and **OpenAI-compatible** endpoints (including local **Ollama** with automatic `/models` discovery).
+  - Supports **OpenAI**, **Anthropic**, **Google Gemini**, **DeepSeek**, **xAI (Grok)**, **Mistral AI**, **Groq**, **OpenRouter**, and local **Ollama** (with automatic `/models` discovery).
   - Curated defaults via a cached registry, plus **local custom model IDs** saved in `~/.astra/config.json` via `/config` or `/model <model-id>` — use any newly released provider model without waiting for an online registry update.
   - Resolves API keys from environment variables first, with an optional local credential store (`~/.astra/astra-cred.json`, user-only permissions).
 - **Core Agentic Toolset**

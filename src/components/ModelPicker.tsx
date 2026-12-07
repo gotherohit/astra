@@ -12,6 +12,7 @@ import {
 	loadConfig,
 	setProviderModel,
 } from '../config/config.js';
+import { resolveApiKey } from '../config/credentials/index.js';
 
 const CUSTOM_VALUE = '__custom__';
 
@@ -42,8 +43,11 @@ export function ModelPicker({ onComplete }: ModelPickerProps) {
 
 			let list = getAvailableModels(info?.models ?? [], pc);
 			if (info?.sdkAdapter === 'openai-compatible' && info.baseUrl) {
-				const discovered = await fetchOpenAICompatibleModels(info.baseUrl);
-				list = [...new Set([...discovered, ...list])];
+				const apiKey = await resolveApiKey(pid, registry, config);
+				if (!info.requiresApiKey || apiKey) {
+					const discovered = await fetchOpenAICompatibleModels(info.baseUrl, apiKey);
+					list = [...new Set([...list, ...discovered])];
+				}
 			}
 
 			setProviderId(pid);

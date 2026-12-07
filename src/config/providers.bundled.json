@@ -1,41 +1,145 @@
 {
-
 	"schemaVersion": 1,
-	"updatedAt": "2026-06-11T00:00:00Z",
+	"updatedAt": "2026-12-07T00:00:00Z",
 	"providers": {
 		"openai": {
-
 			"name": "OpenAI",
-			"authSupported":["apiKey"],
-			"authConfig":{},
-			"sdkAdapter":"openai",
-			"models":["gpt-5.5", "gpt-5.5-pro","gpt-5.4", "gpt-5.4-mini"],
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "openai",
+			"models": [
+				"gpt-6.2-astra",
+				"gpt-6.2-sol",
+				"gpt-6.1-sol",
+				"gpt-6.1-terra",
+				"gpt-6-luna"
+			],
 			"envVar": "OPENAI_API_KEY",
 			"requiresApiKey": true,
 			"addnProviderConfig": {}
 		},
 		"anthropic": {
-       			 "name": "Anthropic",
-       			 "authSupported": ["apiKey"],
-       			 "authConfig": {},
-       			 "sdkAdapter": "anthropic",
-      	 		 "models": ["claude-opus-4-8","claude-opus-4-7","claude-opus-4-6","claude-sonnet-4-6", "claude-haiku-4-5"],
-       			 "envVar": "ANTHROPIC_API_KEY",
-       			 "requiresApiKey": true,
-       			 "addnProviderConfig": { "switchableMidSession": true }
-     	      },
-	      "ollama": {
-       			 "name": "Ollama (local)",
-       			 "authSupported": ["apiKey"],
-       			 "authConfig": {},
-       			 "sdkAdapter": "openai-compatible",
-       			 "baseUrl": "http://127.0.0.1:11434/v1",
-      			 "models": [],
-       			 "envVar": "",
-       			 "requiresApiKey": false,
-       			 "addnProviderConfig": {}
-     	    }
-
-	  }
-
+			"name": "Anthropic",
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "anthropic",
+			"models": [
+				"claude-fable-5-2",
+				"claude-mythos-5-2",
+				"claude-opus-5-5",
+				"claude-sonnet-5-5",
+				"claude-haiku-5-5"
+			],
+			"envVar": "ANTHROPIC_API_KEY",
+			"requiresApiKey": true,
+			"addnProviderConfig": { "switchableMidSession": true }
+		},
+		"google": {
+			"name": "Google Gemini",
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "google",
+			"models": [
+				"gemini-4-carbon",
+				"gemini-4-neon",
+				"gemini-4-hydrogen",
+				"gemini-4-argon",
+				"gemini-3.8-flash",
+				"gemini-3.5-flash-lite"
+			],
+			"envVar": "GEMINI_API_KEY",
+			"requiresApiKey": true,
+			"addnProviderConfig": {}
+		},
+		"deepseek": {
+			"name": "DeepSeek",
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "openai-compatible",
+			"baseUrl": "https://api.deepseek.com/v1",
+			"models": [
+				"deepseek-v4-pro",
+				"deepseek-flash",
+				"deepseek-chat",
+				"deepseek-reasoner"
+			],
+			"envVar": "DEEPSEEK_API_KEY",
+			"requiresApiKey": true,
+			"addnProviderConfig": {}
+		},
+		"xai": {
+			"name": "xAI (Grok)",
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "openai-compatible",
+			"baseUrl": "https://api.x.ai/v1",
+			"models": [
+				"grok-4.7",
+				"grok-4.6",
+				"grok-4.20-reasoning"
+			],
+			"envVar": "XAI_API_KEY",
+			"requiresApiKey": true,
+			"addnProviderConfig": {}
+		},
+		"mistral": {
+			"name": "Mistral AI",
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "openai-compatible",
+			"baseUrl": "https://api.mistral.ai/v1",
+			"models": [
+				"mistral-large-latest",
+				"mistral-large-4",
+				"mistral-small-latest",
+				"codestral-latest"
+			],
+			"envVar": "MISTRAL_API_KEY",
+			"requiresApiKey": true,
+			"addnProviderConfig": {}
+		},
+		"groq": {
+			"name": "Groq",
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "openai-compatible",
+			"baseUrl": "https://api.groq.com/openai/v1",
+			"models": [
+				"meta-llama/llama-4-scout-17b-16e-instruct",
+				"qwen/qwen3.8-27b",
+				"llama-3.3-70b-versatile",
+				"llama-3.1-8b-instant"
+			],
+			"envVar": "GROQ_API_KEY",
+			"requiresApiKey": true,
+			"addnProviderConfig": {}
+		},
+		"openrouter": {
+			"name": "OpenRouter",
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "openai-compatible",
+			"baseUrl": "https://openrouter.ai/api/v1",
+			"models": [
+				"anthropic/claude-sonnet-5-5",
+				"openai/gpt-6.2-sol",
+				"google/gemini-4-neon",
+				"deepseek/deepseek-v4-pro"
+			],
+			"envVar": "OPENROUTER_API_KEY",
+			"requiresApiKey": true,
+			"addnProviderConfig": {}
+		},
+		"ollama": {
+			"name": "Ollama (local)",
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "openai-compatible",
+			"baseUrl": "http://127.0.0.1:11434/v1",
+			"models": [],
+			"envVar": "",
+			"requiresApiKey": false,
+			"addnProviderConfig": {}
+		}
+	}
 }

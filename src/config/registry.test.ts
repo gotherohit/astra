@@ -24,10 +24,21 @@ describe("loadRegistry", () => {
 	test("alwyas return a registry containing core providers", async () => {
 
 		const registry = await loadRegistry();
-		expect(Object.keys(registry.providers)).toContain('anthropic');
-		expect(Object.keys(registry.providers)).toContain('openai');
-
-
+		for (const id of [
+			'anthropic',
+			'openai',
+			'google',
+			'deepseek',
+			'xai',
+			'mistral',
+			'groq',
+			'openrouter',
+			'ollama',
+		]) {
+			expect(Object.keys(registry.providers)).toContain(id);
+		}
+		expect(registry.providers['google']?.sdkAdapter).toBe('google');
+		expect(registry.providers['deepseek']?.baseUrl).toBe('https://api.deepseek.com/v1');
 	});
 
 	test("fall back gracefully when the network is down", async () => {

@@ -1,5 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai';
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel } from 'ai';
 
@@ -72,7 +73,9 @@ export async function buildActiveModel(): Promise<ActiveModel> {
 		break;
 	}
 	case 'google': {
-      		throw new NotConfiguredError('Google adapter not installed yet.'); 			// enum allows it; no package
+		const google = createGoogleGenerativeAI({ apiKey: apiKey ?? '' });
+		model = google(modelId);
+		break;
 	}
     default: {
       const _exhaustive: never = info.sdkAdapter;

@@ -143,7 +143,11 @@ export function ConfigWizard({ onSaved }: ConfigWizardProps) {
 						const config = loadConfig();
 						let merged = getAvailableModels(prov.models, config.providers[item.value]);
 
-						if (prov.sdkAdapter === 'openai-compatible' && prov.baseUrl) {
+						if (
+							prov.sdkAdapter === 'openai-compatible' &&
+							prov.baseUrl &&
+							!prov.requiresApiKey
+						) {
 							setStep('loadingModels');
 							const discovered = await fetchOpenAICompatibleModels(prov.baseUrl);
 							const combined = new Set([...discovered, ...merged]);
@@ -206,7 +210,7 @@ export function ConfigWizard({ onSaved }: ConfigWizardProps) {
 					<TextInput
 						value={customModelInput}
 						onChange={setCustomModelInput}
-						placeholder="e.g. gpt-5.5, claude-sonnet-4-6, llama3.3"
+						placeholder="e.g. gpt-6.2-sol, gemini-4-neon, deepseek-v4-pro, llama3.3"
 						onSubmit={(value) => {
 							const trimmed = value.trim();
 							if (trimmed === '') return;

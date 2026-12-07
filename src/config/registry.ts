@@ -69,6 +69,7 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const ALLOWED_HOSTS = [
 'api.openai.com',
 'api.anthropic.com',
+'api.deepseek.com',
 'openrouter.ai',
 'huggingface.co',
 'api.groq.com',
@@ -151,31 +152,42 @@ async function fetchRemote(): Promise<Registry> {
 	return registry;
 }
 
+function isNewerThan(candidate: Registry, baseline: Registry): boolean {
+	const candidateTs = Date.parse(candidate.updatedAt);
+	const baselineTs = Date.parse(baseline.updatedAt);
+	if (Number.isNaN(candidateTs) || Number.isNaN(baselineTs)) return false;
+	return candidateTs > baselineTs;
+}
+
 // -------- The public loader ---------------
 
 export async function loadRegistry(): Promise<Registry> {
-
 	const cached = readCache();
-	
-	if(cached !== null && cached.ageMs < CACHE_TTL_MS) {
-		
+
+	// Only trust cache if it is within TTL AND at least as fresh as the installed bundled registry
+	if (
+		cached !== null &&
+		cached.ageMs < CACHE_TTL_MS &&
+		!isNewerThan(BUNDLED, cached.registry)
+	) {
 		return cached.registry;
 	}
 
 	try {
-
 		const remote = await fetchRemote();
+		if (isNewerThan(BUNDLED, remote)) {
+			writeCache(BUNDLED);
+			return BUNDLED;
+		}
 		writeCache(remote);
 		return remote;
 	} catch {
-
-		if (cached !== null) {
+		if (cached !== null && !isNewerThan(BUNDLED, cached.registry)) {
 			return cached.registry;
 		}
 	}
 
 	return BUNDLED;
-
 }
 
 const OpenAIModelsResponseSchema = z.object({
