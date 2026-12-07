@@ -218,10 +218,10 @@ export async function runSelfUpdate(options: { force?: boolean } = {}): Promise<
 	);
 
 	return new Promise<number>((resolve) => {
-		const child = spawn(cmd.bin, cmd.args, {
-			stdio: 'inherit',
-			shell: process.platform === 'win32',
-		});
+		const child =
+			process.platform === 'win32'
+				? spawn(cmd.display, { stdio: 'inherit', shell: true })
+				: spawn(cmd.bin, cmd.args, { stdio: 'inherit' });
 		child.on('error', (err) => {
 			console.error(`Failed to run "${cmd.display}": ${err.message}`);
 			resolve(1);
