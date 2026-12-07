@@ -64,18 +64,32 @@ export class AstraAgent {
 		systemPrompt: string,
 		onStepToken: (delta: string) => void,
 	): Promise<StepResult> {
+		let streamError: unknown;
+
 		const result = streamText({
 			model: options.model,
 			system: systemPrompt,
 			messages,
 			tools: buildModelTools(),
 			abortSignal: options.signal,
+			// Suppress AI SDK's default console.error dump and capture the real error cleanly
+			onError: ({ error }) => {
+				streamError = error;
+			},
 		});
 
 		let text = '';
 		for await (const delta of result.textStream) {
 			text += delta;
 			onStepToken(delta);
+		}
+
+		if (streamError !== undefined) {
+			// Silence derived SDK promises that also reject when the stream fails
+			void Promise.resolve(result.toolCalls).catch(() => {});
+			void Promise.resolve(result.usage).catch(() => {});
+			void Promise.resolve(result.responseMessages).catch(() => {});
+			throw streamError;
 		}
 
 		return {

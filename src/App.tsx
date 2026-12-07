@@ -9,6 +9,7 @@ import type {
 } from './agent/types.js';
 import { AstraAgent } from './agent/AstraAgent.js';
 import { compactConversation } from './agent/context.js';
+import { formatAgentError } from './agent/errors.js';
 import {
 	buildActiveModel,
 	getActiveModelSummary,
@@ -22,7 +23,6 @@ import type {
 import { loadConfig, setProviderModel } from './config/config.js';
 import { HELP_TEXT, parseSlashCommand } from './commands/index.js';
 import { checkForUpdate } from './updater/index.js';
-import { Header } from './components/Header.js';
 import { ResponseView } from './components/ResponseView.js';
 import { PromptInput } from './components/PromptInput.js';
 import { ConfigWizard } from './components/ConfigWizard.js';
@@ -246,7 +246,7 @@ export function App() {
 								}));
 							}
 						} catch (err) {
-							appendNotice(trimmed, `⚠ Compaction failed: ${String(err)}`);
+							appendNotice(trimmed, `⚠ Compaction failed: ${formatAgentError(err)}`);
 						} finally {
 							abortRef.current = null;
 							setStatus('idle');
@@ -299,7 +299,7 @@ export function App() {
 				const message =
 					err instanceof NotConfiguredError
 						? err.message
-						: `Could not start the model: ${String(err)}`;
+						: `Could not start the model: ${formatAgentError(err)}`;
 				appendNotice(trimmed, message);
 				setStatus('idle');
 				return;
@@ -356,7 +356,7 @@ export function App() {
 					setSessionUsage((prev) => ({ ...prev, turns: prev.turns + 1 }));
 				}
 			} catch (err) {
-				appendNotice(trimmed, `⚠ Error: ${String(err)}`);
+				appendNotice(trimmed, `⚠ ${formatAgentError(err)}`);
 			} finally {
 				abortRef.current = null;
 				setPendingPermission(null);
@@ -378,8 +378,7 @@ export function App() {
 	);
 
 	return (
-		<Box flexDirection="column" padding={1}>
-			<Header updateNotice={updateNotice} />
+		<Box flexDirection="column" paddingX={1}>
 			<ResponseView history={history} liveTurn={liveTurn} sessionKey={sessionKey} />
 
 			{status === 'running' && liveTurn.length === 0 && pendingPermission === null && (
@@ -419,6 +418,12 @@ export function App() {
 						setStatus('idle');
 					}}
 				/>
+			)}
+
+			{updateNotice && (
+				<Box marginTop={1}>
+					<Text color="yellow">↑ {updateNotice}</Text>
+				</Box>
 			)}
 
 			<StatusBar

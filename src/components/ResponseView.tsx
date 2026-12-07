@@ -1,5 +1,6 @@
 import { Box, Static, Text } from 'ink';
 import type { ConversationTurn, Segment } from '../agent/types.js';
+import { Header } from './Header.js';
 import { MarkdownText } from './MarkdownText.js';
 
 interface ResponseViewProps {
@@ -7,6 +8,10 @@ interface ResponseViewProps {
 	liveTurn: Segment[];
 	sessionKey: number;
 }
+
+type StaticItem =
+	| { kind: 'header'; id: string }
+	| { kind: 'turn'; id: string; turn: ConversationTurn };
 
 function renderSegment(seg: Segment, index: number, isLiveLast: boolean) {
 	switch (seg.type) {
@@ -47,47 +52,57 @@ function formatTurnMeta(turn: ConversationTurn): string {
 
 export function ResponseView({ history, liveTurn, sessionKey }: ResponseViewProps) {
 	const isStreaming = liveTurn.length > 0;
+	const staticItems: StaticItem[] = [
+		{ kind: 'header', id: `header-${sessionKey}` },
+		...history.map((turn): StaticItem => ({ kind: 'turn', id: turn.id, turn })),
+	];
 
 	return (
-		<Box flexDirection="column" marginTop={1}>
-			{/* Static prints completed turns once to scrollback without re-rendering/flickering */}
-			<Static key={sessionKey} items={history}>
-				{(turn) => (
-					<Box
-						key={turn.id}
-						flexDirection="column"
-						paddingLeft={2}
-						marginBottom={1}
-						borderStyle="single"
-						borderColor={turn.isSystemNotice ? 'cyan' : 'gray'}
-						borderLeft={true}
-						borderRight={false}
-						borderTop={false}
-						borderBottom={false}
-					>
-						<Box flexDirection="row" gap={1}>
-							<Text color="cyan" bold>
-								You:
-							</Text>
-							<Text wrap="wrap">{turn.userPrompt}</Text>
-						</Box>
+		<Box flexDirection="column">
+			{/* Static prints header + completed turns once to scrollback in natural top-to-bottom order */}
+			<Static key={sessionKey} items={staticItems}>
+				{(item) => {
+					if (item.kind === 'header') {
+						return <Header key={item.id} />;
+					}
+					const { turn } = item;
+					return (
+						<Box
+							key={turn.id}
+							flexDirection="column"
+							paddingLeft={2}
+							marginBottom={1}
+							borderStyle="single"
+							borderColor={turn.isSystemNotice ? 'cyan' : 'gray'}
+							borderLeft={true}
+							borderRight={false}
+							borderTop={false}
+							borderBottom={false}
+						>
+							<Box flexDirection="row" gap={1}>
+								<Text color="cyan" bold>
+									You:
+								</Text>
+								<Text wrap="wrap">{turn.userPrompt}</Text>
+							</Box>
 
-						<Box flexDirection="column" marginTop={1}>
-							<Text color={turn.isSystemNotice ? 'yellow' : 'green'} bold>
-								{turn.isSystemNotice ? 'System:' : 'Astra:'}
-							</Text>
-							{turn.segments && turn.segments.length > 0 ? (
-								turn.segments.map((seg, i) => renderSegment(seg, i, false))
-							) : (
-								<MarkdownText text={turn.agentResponse} />
-							)}
-						</Box>
+							<Box flexDirection="column" marginTop={1}>
+								<Text color={turn.isSystemNotice ? 'yellow' : 'green'} bold>
+									{turn.isSystemNotice ? 'System:' : 'Astra:'}
+								</Text>
+								{turn.segments && turn.segments.length > 0 ? (
+									turn.segments.map((seg, i) => renderSegment(seg, i, false))
+								) : (
+									<MarkdownText text={turn.agentResponse} />
+								)}
+							</Box>
 
-						<Text color="gray" dimColor>
-							{formatTurnMeta(turn)}
-						</Text>
-					</Box>
-				)}
+							<Text color="gray" dimColor>
+								{formatTurnMeta(turn)}
+							</Text>
+						</Box>
+					);
+				}}
 			</Static>
 
 			{history.length === 0 && !isStreaming && (

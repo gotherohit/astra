@@ -154,4 +154,28 @@ describe('AstraAgent', () => {
 		expect(output.response).toContain('Cancelled');
 		expect(streamTextMock).not.toHaveBeenCalled();
 	});
+
+	test('surfaces underlying stream onError instead of generic NoOutputGeneratedError', async () => {
+		const apiErr = Object.assign(new Error('You have no credits remaining.'), {
+			statusCode: 429,
+		});
+
+		streamTextMock.mockImplementationOnce((opts: { onError?: (e: { error: unknown }) => void }) => {
+			opts.onError?.({ error: apiErr });
+			return {
+				textStream: (async function* () {})(),
+				toolCalls: Promise.reject(new Error('AI_NoOutputGeneratedError')),
+				usage: Promise.reject(new Error('AI_NoOutputGeneratedError')),
+				responseMessages: Promise.reject(new Error('AI_NoOutputGeneratedError')),
+			};
+		});
+
+		const agent = new AstraAgent();
+		await expect(
+			agent.run(
+				{ prompt: 'hi', conversationHistory: [] },
+				{ model: fakeModel, cwd: workdir, onToken: () => {} },
+			),
+		).rejects.toThrow('You have no credits remaining.');
+	});
 });

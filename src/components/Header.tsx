@@ -1,11 +1,7 @@
 import { Box, Text } from 'ink';
 import { PACKAGE_META } from '../meta.js';
 
-interface HeaderProps {
-	updateNotice?: string | null;
-}
-
-export function Header({ updateNotice }: HeaderProps) {
+export function Header() {
 	return (
 		<Box
 			flexDirection="column"
@@ -20,11 +16,6 @@ export function Header({ updateNotice }: HeaderProps) {
 			<Text color="gray" dimColor>
 				Agentic Terminal Harness v{PACKAGE_META.version}
 			</Text>
-			{updateNotice && (
-				<Text color="yellow">
-					↑ {updateNotice}
-				</Text>
-			)}
 		</Box>
 	);
 }
