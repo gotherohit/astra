@@ -178,4 +178,39 @@ describe('AstraAgent', () => {
 			),
 		).rejects.toThrow('You have no credits remaining.');
 	});
+
+	test('emits live reasoning and tool-input preparation activity from fullStream', async () => {
+		async function* fullStream() {
+			yield { type: 'reasoning-start', id: 'r1' };
+			yield { type: 'reasoning-delta', id: 'r1', text: 'Designing Mario game loop...' };
+			yield { type: 'tool-input-start', id: 't1', toolName: 'write' };
+			yield { type: 'tool-input-delta', id: 't1', delta: '{"filePath":"mario.html","content":"<html>"}' };
+			yield { type: 'text-delta', text: 'Done!' };
+		}
+
+		streamTextMock.mockReturnValueOnce({
+			fullStream: fullStream(),
+			textStream: (async function* () {})(),
+			toolCalls: Promise.resolve([]),
+			usage: Promise.resolve({ inputTokens: 10, outputTokens: 10, totalTokens: 20 }),
+			responseMessages: Promise.resolve([{ role: 'assistant', content: 'Done!' }]),
+		});
+
+		const activities: string[] = [];
+		const agent = new AstraAgent();
+		const output = await agent.run(
+			{ prompt: 'create mario game', conversationHistory: [] },
+			{
+				model: fakeModel,
+				cwd: workdir,
+				onToken: () => {},
+				onActivity: (a) => activities.push(a.phase),
+			},
+		);
+
+		expect(output.response).toBe('Done!');
+		expect(activities).toContain('connecting');
+		expect(activities).toContain('reasoning');
+		expect(activities).toContain('preparing-tool');
+	});
 });

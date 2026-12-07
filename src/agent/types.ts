@@ -9,6 +9,13 @@ export type AgentEvent =
 	| { type: 'tool-call'; toolName: string; input: unknown; summary?: string }
 	| { type: 'tool-result'; toolName: string; output: string; isError?: boolean };
 
+export type AgentActivity =
+	| { phase: 'connecting'; step: number }
+	| { phase: 'reasoning'; chars: number }
+	| { phase: 'preparing-tool'; toolName: string; chars: number }
+	| { phase: 'streaming'; chars: number }
+	| { phase: 'running-tool'; toolName: string; summary: string };
+
 export type Segment = { type: 'text'; text: string } | AgentEvent;
 
 export interface ConversationTurn {

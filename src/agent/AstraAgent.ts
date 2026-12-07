@@ -5,7 +5,7 @@ import {
 	type ToolResultPart,
 	type LanguageModelUsage,
 } from 'ai';
-import type { AgentInput, AgentOutput, AgentEvent, Segment } from './types.js';
+import type { AgentInput, AgentOutput, AgentEvent, AgentActivity, Segment } from './types.js';
 import { buildSystemPrompt } from './systemPrompt.js';
 import {
 	buildModelTools,
@@ -21,6 +21,7 @@ export interface RunOptions {
 	model: LanguageModel;
 	onToken: (delta: string) => void;
 	onEvent?: (event: AgentEvent) => void;
+	onActivity?: (activity: AgentActivity) => void;
 	onPermissionRequest?: PermissionPromptHandler;
 	cwd?: string;
 	signal?: AbortSignal;
@@ -62,9 +63,11 @@ export class AstraAgent {
 		messages: ModelMessage[],
 		options: RunOptions,
 		systemPrompt: string,
+		stepNum: number,
 		onStepToken: (delta: string) => void,
 	): Promise<StepResult> {
 		let streamError: unknown;
+		options.onActivity?.({ phase: 'connecting', step: stepNum + 1 });
 
 		const result = streamText({
 			model: options.model,
@@ -79,9 +82,65 @@ export class AstraAgent {
 		});
 
 		let text = '';
-		for await (const delta of result.textStream) {
-			text += delta;
-			onStepToken(delta);
+		let reasoningChars = 0;
+		let activeToolName = '';
+		let toolInputChars = 0;
+		let lastActivityEmit = 0;
+		const emitThrottled = (activity: AgentActivity, immediate = false) => {
+			const now = Date.now();
+			if (immediate || now - lastActivityEmit >= 120) {
+				lastActivityEmit = now;
+				options.onActivity?.(activity);
+			}
+		};
+
+		if (result.fullStream !== undefined) {
+			for await (const part of result.fullStream) {
+				switch (part.type) {
+					case 'text-delta':
+						text += part.text;
+						onStepToken(part.text);
+						emitThrottled({ phase: 'streaming', chars: text.length });
+						break;
+
+					case 'reasoning-start':
+						emitThrottled({ phase: 'reasoning', chars: reasoningChars }, true);
+						break;
+
+					case 'reasoning-delta':
+						reasoningChars += part.text.length;
+						emitThrottled({ phase: 'reasoning', chars: reasoningChars });
+						break;
+
+					case 'tool-input-start':
+						activeToolName = part.toolName;
+						toolInputChars = 0;
+						emitThrottled(
+							{ phase: 'preparing-tool', toolName: activeToolName, chars: 0 },
+							true,
+						);
+						break;
+
+					case 'tool-input-delta':
+						toolInputChars += part.delta.length;
+						emitThrottled({
+							phase: 'preparing-tool',
+							toolName: activeToolName || 'tool',
+							chars: toolInputChars,
+						});
+						break;
+
+					case 'error':
+						streamError = part.error;
+						break;
+				}
+			}
+		} else {
+			for await (const delta of result.textStream) {
+				text += delta;
+				onStepToken(delta);
+				emitThrottled({ phase: 'streaming', chars: text.length });
+			}
 		}
 
 		if (streamError !== undefined) {
@@ -140,7 +199,7 @@ export class AstraAgent {
 					};
 				}
 
-				const step = await this.step(messages, options, systemPrompt, pushToken);
+				const step = await this.step(messages, options, systemPrompt, stepNum, pushToken);
 				usage = usage === undefined ? step.usage : addUsage(usage, step.usage);
 				if (step.text !== '') {
 					lastText = step.text;
@@ -161,6 +220,7 @@ export class AstraAgent {
 					toolCtx,
 					options.onPermissionRequest,
 					pushEvent,
+					options.onActivity,
 				);
 
 				messages.push(...step.responseMessages);
@@ -196,6 +256,7 @@ export class AstraAgent {
 		ctx: ToolContext,
 		promptHandler: PermissionPromptHandler | undefined,
 		emit: (event: AgentEvent) => void,
+		onActivity?: (activity: AgentActivity) => void,
 	): Promise<ToolResultPart[]> {
 		const results: ToolResultPart[] = [];
 
@@ -238,12 +299,14 @@ export class AstraAgent {
 				}
 
 				for (const call of batch) {
+					const summary = describeToolCall(call.toolName, call.input);
 					emit({
 						type: 'tool-call',
 						toolName: call.toolName,
 						input: call.input,
-						summary: describeToolCall(call.toolName, call.input),
+						summary,
 					});
+					onActivity?.({ phase: 'running-tool', toolName: call.toolName, summary });
 				}
 
 				const outputs = await Promise.all(
@@ -282,6 +345,7 @@ export class AstraAgent {
 				input: call.input,
 				summary,
 			});
+			onActivity?.({ phase: 'running-tool', toolName: call.toolName, summary });
 
 			let rawOutput: string;
 			if (def !== undefined) {

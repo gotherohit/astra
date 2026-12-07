@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { Box, Text, useApp, useInput } from 'ink';
-import Spinner from 'ink-spinner';
+import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import type {
+	AgentActivity,
 	ConversationTurn,
 	AppStatus,
 	Segment,
@@ -29,6 +29,7 @@ import { ConfigWizard } from './components/ConfigWizard.js';
 import { ModelPicker } from './components/ModelPicker.js';
 import { PermissionPrompt } from './components/PermissionPrompt.js';
 import { StatusBar } from './components/StatusBar.js';
+import { ActivityIndicator } from './components/ActivityIndicator.js';
 
 const agent = new AstraAgent();
 
@@ -46,10 +47,14 @@ const EMPTY_USAGE: SessionUsage = {
 
 export function App() {
 	const { exit } = useApp();
+	const { stdout } = useStdout();
 	const cwd = process.cwd();
 
 	const [status, setStatus] = useState<AppStatus>('idle');
 	const [currentPrompt, setCurrentPrompt] = useState<string>('');
+	const [activePrompt, setActivePrompt] = useState<string | null>(null);
+	const [activity, setActivity] = useState<AgentActivity | null>(null);
+	const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
 	const [history, setHistory] = useState<ConversationTurn[]>([]);
 	const [sessionKey, setSessionKey] = useState<number>(0);
 	const [liveTurn, setLiveTurn] = useState<Segment[]>([]);
@@ -175,6 +180,8 @@ export function App() {
 					}
 
 					case 'clear':
+						// Clear visible terminal + scrollback so Ink's remounted <Static> draws a single clean header
+						stdout.write('\x1b[2J\x1b[3J\x1b[H');
 						setHistory([]);
 						setCompactedSummary(undefined);
 						setSessionKey((k) => k + 1);
@@ -217,6 +224,8 @@ export function App() {
 							return;
 						}
 						setStatus('running');
+						setRunStartedAt(Date.now());
+						setActivity({ phase: 'connecting', step: 1 });
 						const controller = new AbortController();
 						abortRef.current = controller;
 						try {
@@ -225,6 +234,7 @@ export function App() {
 								existingSummary: compactedSummary,
 								signal: controller.signal,
 							});
+							stdout.write('\x1b[2J\x1b[3J\x1b[H');
 							setCompactedSummary(result.summary);
 							setHistory([
 								{
@@ -249,6 +259,8 @@ export function App() {
 							appendNotice(trimmed, `⚠ Compaction failed: ${formatAgentError(err)}`);
 						} finally {
 							abortRef.current = null;
+							setActivity(null);
+							setRunStartedAt(null);
 							setStatus('idle');
 						}
 						return;
@@ -290,6 +302,9 @@ export function App() {
 
 			// --- Normal agent prompt ---
 			setStatus('running');
+			setActivePrompt(trimmed);
+			setActivity({ phase: 'connecting', step: 1 });
+			setRunStartedAt(Date.now());
 			setLiveTurn([]);
 
 			let active;
@@ -301,6 +316,9 @@ export function App() {
 						? err.message
 						: `Could not start the model: ${formatAgentError(err)}`;
 				appendNotice(trimmed, message);
+				setActivePrompt(null);
+				setActivity(null);
+				setRunStartedAt(null);
 				setStatus('idle');
 				return;
 			}
@@ -320,6 +338,7 @@ export function App() {
 						cwd,
 						signal: controller.signal,
 						onPermissionRequest: requestPermission,
+						onActivity: setActivity,
 						onToken: (delta) =>
 							setLiveTurn((prev) => {
 								const last = prev[prev.length - 1];
@@ -361,6 +380,9 @@ export function App() {
 				abortRef.current = null;
 				setPendingPermission(null);
 				setLiveTurn([]);
+				setActivePrompt(null);
+				setActivity(null);
+				setRunStartedAt(null);
 				setStatus('idle');
 			}
 		},
@@ -370,6 +392,7 @@ export function App() {
 			compactedSummary,
 			sessionUsage,
 			cwd,
+			stdout,
 			appendNotice,
 			refreshModelSummary,
 			requestPermission,
@@ -379,14 +402,15 @@ export function App() {
 
 	return (
 		<Box flexDirection="column" paddingX={1}>
-			<ResponseView history={history} liveTurn={liveTurn} sessionKey={sessionKey} />
+			<ResponseView
+				history={history}
+				liveTurn={liveTurn}
+				activePrompt={activePrompt}
+				sessionKey={sessionKey}
+			/>
 
-			{status === 'running' && liveTurn.length === 0 && pendingPermission === null && (
-				<Box marginTop={1}>
-					<Text color="yellow">
-						<Spinner type="dots" /> Astra is thinking…
-					</Text>
-				</Box>
+			{status === 'running' && pendingPermission === null && (
+				<ActivityIndicator activity={activity} startedAt={runStartedAt} />
 			)}
 
 			{pendingPermission !== null && (

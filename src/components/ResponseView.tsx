@@ -7,6 +7,7 @@ import { BRAND } from '../theme/brand.js';
 interface ResponseViewProps {
 	history: ConversationTurn[];
 	liveTurn: Segment[];
+	activePrompt: string | null;
 	sessionKey: number;
 }
 
@@ -51,8 +52,13 @@ function formatTurnMeta(turn: ConversationTurn): string {
 	return parts.join(' · ');
 }
 
-export function ResponseView({ history, liveTurn, sessionKey }: ResponseViewProps) {
-	const isStreaming = liveTurn.length > 0;
+export function ResponseView({
+	history,
+	liveTurn,
+	activePrompt,
+	sessionKey,
+}: ResponseViewProps) {
+	const isActive = activePrompt !== null || liveTurn.length > 0;
 	const staticItems: StaticItem[] = [
 		{ kind: 'header', id: `header-${sessionKey}` },
 		...history.map((turn): StaticItem => ({ kind: 'turn', id: turn.id, turn })),
@@ -106,7 +112,7 @@ export function ResponseView({ history, liveTurn, sessionKey }: ResponseViewProp
 				}}
 			</Static>
 
-			{history.length === 0 && !isStreaming && (
+			{history.length === 0 && !isActive && (
 				<Box paddingX={1}>
 					<Text color="gray" dimColor>
 						No conversation yet. Type a message below or run /help.
@@ -114,7 +120,7 @@ export function ResponseView({ history, liveTurn, sessionKey }: ResponseViewProp
 				</Box>
 			)}
 
-			{isStreaming && (
+			{isActive && (
 				<Box
 					flexDirection="column"
 					paddingLeft={2}
@@ -125,11 +131,23 @@ export function ResponseView({ history, liveTurn, sessionKey }: ResponseViewProp
 					borderTop={false}
 					borderBottom={false}
 				>
-					<Text color={BRAND.blueBright} bold>
-						Astra:
-					</Text>
-					{liveTurn.map((seg, i) =>
-						renderSegment(seg, i, i === liveTurn.length - 1),
+					{activePrompt !== null && (
+						<Box flexDirection="row" gap={1} marginBottom={liveTurn.length > 0 ? 1 : 0}>
+							<Text color={BRAND.orangeBright} bold>
+								You:
+							</Text>
+							<Text wrap="wrap">{activePrompt}</Text>
+						</Box>
+					)}
+					{liveTurn.length > 0 && (
+						<Box flexDirection="column">
+							<Text color={BRAND.blueBright} bold>
+								Astra:
+							</Text>
+							{liveTurn.map((seg, i) =>
+								renderSegment(seg, i, i === liveTurn.length - 1),
+							)}
+						</Box>
 					)}
 				</Box>
 			)}
