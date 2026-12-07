@@ -31,7 +31,26 @@ describe('formatAgentError', () => {
 
 	test('formats ECONNREFUSED cleanly for local providers like Ollama', () => {
 		const err = new Error('fetch failed', { cause: { code: 'ECONNREFUSED' } });
-		expect(formatAgentError(err)).toContain('Connection refused');
+		expect(formatAgentError(err)).toContain('Cannot connect to provider endpoint');
 		expect(formatAgentError(err)).toContain('Ollama');
+	});
+
+	test('unwraps AI_RetryError and nested AggregateError to show root cause and URL', () => {
+		const retryErr = {
+			name: 'AI_RetryError',
+			message: 'Failed after 3 attempts. Last error: Cannot connect to API:',
+			lastError: {
+				name: 'AI_APICallError',
+				message: 'Cannot connect to API:',
+				url: 'http://127.0.0.1:11434/v1/chat/completions',
+				cause: {
+					errors: [{ code: 'ECONNREFUSED' }],
+				},
+			},
+		};
+		const formatted = formatAgentError(retryErr);
+		expect(formatted).toContain('http://127.0.0.1:11434/v1/chat/completions');
+		expect(formatted).toContain('ECONNREFUSED');
+		expect(formatted).toContain('/config');
 	});
 });

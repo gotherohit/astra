@@ -11,7 +11,7 @@ interface StatusBarProps {
 	hasSummary: boolean;
 }
 
-function shortenPath(fullPath: string, maxLen: number = 36): string {
+function shortenPath(fullPath: string, maxLen: number = 28): string {
 	if (fullPath.length <= maxLen) return fullPath;
 	return '…' + fullPath.slice(fullPath.length - (maxLen - 1));
 }
@@ -20,14 +20,14 @@ export function StatusBar({ model, cwd, usage, status, hasSummary }: StatusBarPr
 	const modelLabel =
 		model.providerId && model.modelId
 			? `${model.providerId}/${model.modelId}`
-			: 'unconfigured (run /config)';
+			: 'unconfigured (/config)';
 
 	const hint =
 		status === 'running'
 			? 'Esc: cancel'
 			: status === 'configuring' || status === 'selecting-model'
 				? 'Esc: back'
-				: '/help | /model | /usage';
+				: '/help';
 
 	return (
 		<Box
@@ -37,24 +37,26 @@ export function StatusBar({ model, cwd, usage, status, hasSummary }: StatusBarPr
 			borderBottom={false}
 			borderLeft={false}
 			borderRight={false}
-			paddingTop={0}
 			marginTop={1}
 			justifyContent="space-between"
+			gap={2}
 		>
-			<Box gap={2}>
-				<Text color={model.modelId ? BRAND.blueBright : BRAND.orangeBright}>{modelLabel}</Text>
-				<Text color="gray" dimColor>
+			<Box gap={2} flexShrink={1}>
+				<Text color={model.modelId ? BRAND.blueBright : BRAND.orangeBright} wrap="truncate">
+					{modelLabel}
+				</Text>
+				<Text color="gray" dimColor wrap="truncate">
 					{shortenPath(cwd)}
 				</Text>
 			</Box>
-			<Box gap={2}>
+			<Box gap={2} flexShrink={0}>
 				{hasSummary && (
 					<Text color={BRAND.orange} dimColor>
 						[compacted]
 					</Text>
 				)}
 				<Text color="gray" dimColor>
-					tokens: {usage.totalTokens.toLocaleString()}
+					{usage.totalTokens.toLocaleString()} tok
 				</Text>
 				<Text color="gray" dimColor>
 					{hint}

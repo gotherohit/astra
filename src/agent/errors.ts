@@ -1,7 +1,11 @@
 interface ApiErrorLike {
 	statusCode?: number;
+	url?: string;
 	message?: string;
 	responseBody?: string;
+	lastError?: unknown;
+	errors?: unknown[];
+	code?: string;
 	data?: {
 		error?: {
 			message?: string;
@@ -10,6 +14,43 @@ interface ApiErrorLike {
 		};
 	};
 	cause?: unknown;
+}
+
+/**
+ * Unwraps AI SDK RetryError (`lastError`) to inspect the underlying error.
+ */
+function unwrapError(err: unknown): ApiErrorLike {
+	let current = err as ApiErrorLike;
+	for (let depth = 0; depth < 4; depth++) {
+		if (current && typeof current === 'object' && current.lastError !== undefined) {
+			current = current.lastError as ApiErrorLike;
+		} else {
+			break;
+		}
+	}
+	return current;
+}
+
+/**
+ * Extracts a Node/network error code (e.g. ECONNREFUSED, ENOTFOUND) even when nested
+ * inside `cause` or Node 22+ `AggregateError.errors`.
+ */
+function extractNetworkCode(err: unknown, depth: number = 0): string | null {
+	if (depth > 5 || typeof err !== 'object' || err === null) return null;
+	const e = err as ApiErrorLike;
+	if (typeof e.code === 'string' && e.code !== '') {
+		return e.code;
+	}
+	if (Array.isArray(e.errors)) {
+		for (const inner of e.errors) {
+			const code = extractNetworkCode(inner, depth + 1);
+			if (code !== null) return code;
+		}
+	}
+	if (e.cause !== undefined) {
+		return extractNetworkCode(e.cause, depth + 1);
+	}
+	return null;
 }
 
 function extractApiMessage(err: ApiErrorLike): string | null {
@@ -47,7 +88,7 @@ export function formatAgentError(err: unknown): string {
 		return String(err);
 	}
 
-	const e = err as ApiErrorLike & { name?: string; code?: string };
+	const e = unwrapError(err);
 	const status = e.statusCode;
 	const detail = extractApiMessage(e) ?? 'Unknown error occurred.';
 	const errCode = e.data?.error?.code ?? e.data?.error?.type ?? '';
@@ -76,16 +117,20 @@ export function formatAgentError(err: unknown): string {
 		return `Provider API error (${status}): ${detail}`;
 	}
 
-	const causeCode =
-		typeof e.cause === 'object' && e.cause !== null && 'code' in e.cause
-			? String((e.cause as { code?: unknown }).code)
-			: e.code ?? '';
+	const netCode = extractNetworkCode(e);
+	const target = e.url ? ` (${e.url})` : '';
 
-	if (causeCode === 'ECONNREFUSED') {
-		return `Connection refused: could not reach the provider endpoint. If using Ollama, make sure it is running.`;
+	if (netCode === 'ECONNREFUSED' || detail.startsWith('Cannot connect to API')) {
+		return (
+			`Cannot connect to provider endpoint${target}${netCode ? ` [${netCode}]` : ''}.\n` +
+			`If using Ollama, make sure it is running — or run /config to switch providers.`
+		);
 	}
-	if (causeCode === 'ENOTFOUND' || causeCode === 'EAI_AGAIN') {
-		return `Network error: could not resolve provider host. Check your internet connection.`;
+	if (netCode === 'ENOTFOUND' || netCode === 'EAI_AGAIN') {
+		return `Network error${target}: could not resolve provider host. Check your internet connection.`;
+	}
+	if (netCode === 'ETIMEDOUT' || netCode === 'UND_ERR_CONNECT_TIMEOUT') {
+		return `Connection timed out${target}. Check your network or provider status.`;
 	}
 
 	return detail;
