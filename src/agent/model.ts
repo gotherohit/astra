@@ -4,9 +4,10 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModel } from 'ai';
 
-import  { loadConfig } from '../config/config.js';
-import { loadRegistry } from '../config/registry.js';
+import { loadConfig } from '../config/config.js';
+import { loadRegistry, getBundledRegistry } from '../config/registry.js';
 import { resolveApiKey } from '../config/credentials/index.js';
+import { supportsReasoningEffort, type SdkAdapter } from './effort.js';
 
 // we would want to throw an custom error if config is not set before using agent
 
@@ -21,6 +22,7 @@ export interface ActiveModel {
 	model: LanguageModel;
 	providerId: string;
 	modelId: string;
+	sdkAdapter: SdkAdapter;
 }
 
 export async function buildActiveModel(): Promise<ActiveModel> {
@@ -83,22 +85,26 @@ export async function buildActiveModel(): Promise<ActiveModel> {
     }
 
 	}
-	return {model, providerId, modelId};
+	return { model, providerId, modelId, sdkAdapter: info.sdkAdapter };
 }
 
 export interface ActiveModelSummary {
 	providerId: string | null;
 	modelId: string | null;
+	supportsEffort: boolean;
 }
 
 export function getActiveModelSummary(): ActiveModelSummary {
 	const config = loadConfig();
 	if (config.activeProvider === null) {
-		return { providerId: null, modelId: null };
+		return { providerId: null, modelId: null, supportsEffort: false };
 	}
 	const pc = config.providers[config.activeProvider];
+	const bundled = getBundledRegistry();
+	const info = bundled.providers[config.activeProvider];
 	return {
 		providerId: config.activeProvider,
 		modelId: pc?.selectedModel || null,
+		supportsEffort: info !== undefined ? supportsReasoningEffort(info.sdkAdapter) : false,
 	};
 }

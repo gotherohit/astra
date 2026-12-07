@@ -12,6 +12,10 @@ const CredentialStorageSchema = z.enum(['plain', 'keychain', 'encrypted']);
 
 export type CredentialStorage = z.infer<typeof CredentialStorageSchema>;
 
+export const ReasoningEffortSchema = z.enum(['auto', 'low', 'medium', 'high']);
+export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
+export const DEFAULT_REASONING_EFFORT: ReasoningEffort = 'medium';
+
 // Provider facts live in registry. User choice for the provider for the moment live in config
 
 const ProviderConfigSchema = z.object({
@@ -29,6 +33,7 @@ const AstraConfigSchema = z.object({
 
 	version: z.string(),
 	activeProvider: z.string().nullable(),
+	reasoningEffort: ReasoningEffortSchema.optional(),
 	providers: z.record(z.string(), ProviderConfigSchema),
 });
 
@@ -142,6 +147,20 @@ export function setProviderModel(
 			pc.customModels = [...existing, trimmed];
 		}
 	}
+	saveConfig(config, file);
+	return config;
+}
+
+export function getReasoningEffort(config: AstraConfig = loadConfig()): ReasoningEffort {
+	return config.reasoningEffort ?? DEFAULT_REASONING_EFFORT;
+}
+
+export function setReasoningEffort(
+	effort: ReasoningEffort,
+	file: string = CONFIG_FILE,
+): AstraConfig {
+	const config = loadConfig(file);
+	config.reasoningEffort = effort;
 	saveConfig(config, file);
 	return config;
 }

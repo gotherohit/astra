@@ -2,6 +2,7 @@ export type SlashCommand =
 	| { kind: 'help' }
 	| { kind: 'config' }
 	| { kind: 'model'; modelId?: string }
+	| { kind: 'effort'; level?: string }
 	| { kind: 'clear' }
 	| { kind: 'compact' }
 	| { kind: 'usage' }
@@ -26,6 +27,8 @@ export function parseSlashCommand(input: string): SlashCommand | null {
 			return { kind: 'config' };
 		case '/model':
 			return rest !== '' ? { kind: 'model', modelId: rest } : { kind: 'model' };
+		case '/effort':
+			return rest !== '' ? { kind: 'effort', level: rest.toLowerCase() } : { kind: 'effort' };
 		case '/clear':
 			return { kind: 'clear' };
 		case '/compact':
@@ -49,6 +52,7 @@ export const HELP_TEXT = [
 	'Available commands:',
 	'  /config              Configure provider, model, and API key',
 	'  /model [model-id]    Switch model or add a custom model ID immediately',
+	'  /effort [level]      Set reasoning effort: auto | low | medium | high (where supported)',
 	'  /usage               Show session token usage and turn count',
 	'  /compact             Summarize earlier turns to free context budget',
 	'  /permissions [reset] View or clear session-approved tools',

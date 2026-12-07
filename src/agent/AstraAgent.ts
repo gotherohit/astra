@@ -16,6 +16,7 @@ import {
 } from './tools/index.js';
 import { PermissionManager, type PermissionPromptHandler } from './permissions.js';
 import { buildBoundedMessages, truncateForModel } from './context.js';
+import type { StreamProviderOptions } from './effort.js';
 
 export interface RunOptions {
 	model: LanguageModel;
@@ -23,6 +24,7 @@ export interface RunOptions {
 	onEvent?: (event: AgentEvent) => void;
 	onActivity?: (activity: AgentActivity) => void;
 	onPermissionRequest?: PermissionPromptHandler;
+	providerOptions?: StreamProviderOptions;
 	cwd?: string;
 	signal?: AbortSignal;
 	system?: string;
@@ -75,6 +77,9 @@ export class AstraAgent {
 			messages,
 			tools: buildModelTools(),
 			abortSignal: options.signal,
+			...(options.providerOptions !== undefined
+				? { providerOptions: options.providerOptions }
+				: {}),
 			// Suppress AI SDK's default console.error dump and capture the real error cleanly
 			onError: ({ error }) => {
 				streamError = error;
@@ -83,6 +88,7 @@ export class AstraAgent {
 
 		let text = '';
 		let reasoningChars = 0;
+		let reasoningTail = '';
 		let activeToolName = '';
 		let toolInputChars = 0;
 		let lastActivityEmit = 0;
@@ -107,10 +113,17 @@ export class AstraAgent {
 						emitThrottled({ phase: 'reasoning', chars: reasoningChars }, true);
 						break;
 
-					case 'reasoning-delta':
+					case 'reasoning-delta': {
 						reasoningChars += part.text.length;
-						emitThrottled({ phase: 'reasoning', chars: reasoningChars });
+						reasoningTail = (reasoningTail + part.text).slice(-140);
+						const cleanPreview = reasoningTail.replace(/\s+/g, ' ').trim();
+						emitThrottled({
+							phase: 'reasoning',
+							chars: reasoningChars,
+							preview: cleanPreview.length > 90 ? `…${cleanPreview.slice(-90)}` : cleanPreview,
+						});
 						break;
+					}
 
 					case 'tool-input-start':
 						activeToolName = part.toolName;

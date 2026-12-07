@@ -94,6 +94,7 @@ astra --help          # Show CLI help
 | --- | --- |
 | `/config` | Interactive provider, model, and API key setup |
 | `/model [model-id]` | Switch models or add/save any custom model ID immediately |
+| `/effort [level]` | Set reasoning effort (`auto`, `low`, `medium`, `high`) on supported providers |
 | `/usage` | Show session token usage and turn count |
 | `/compact` | Summarize earlier turns into compact working memory |
 | `/permissions [reset]` | View or clear session-approved tools |

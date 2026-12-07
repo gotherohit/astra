@@ -51,17 +51,29 @@ export function ActivityIndicator({ activity, startedAt }: ActivityIndicatorProp
 		return () => clearInterval(timer);
 	}, [startedAt]);
 
+	const reasoningPreview =
+		activity?.phase === 'reasoning' && activity.preview ? activity.preview : null;
+
 	return (
-		<Box marginTop={1} gap={1}>
-			<Text color={BRAND.orangeBright}>
-				<Spinner type="dots" />
-			</Text>
-			<Text color={BRAND.orangeBright} wrap="truncate">
-				{describeActivity(activity)}
-			</Text>
-			<Text color="gray" dimColor>
-				({elapsedSec}s)
-			</Text>
+		<Box flexDirection="column" marginTop={1}>
+			<Box gap={1}>
+				<Text color={BRAND.orangeBright}>
+					<Spinner type="dots" />
+				</Text>
+				<Text color={BRAND.orangeBright} wrap="truncate">
+					{describeActivity(activity)}
+				</Text>
+				<Text color="gray" dimColor>
+					({elapsedSec}s)
+				</Text>
+			</Box>
+			{reasoningPreview && (
+				<Box paddingLeft={2}>
+					<Text color="gray" dimColor wrap="truncate">
+						{reasoningPreview}
+					</Text>
+				</Box>
+			)}
 		</Box>
 	);
 }

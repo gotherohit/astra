@@ -11,7 +11,7 @@ export type AgentEvent =
 
 export type AgentActivity =
 	| { phase: 'connecting'; step: number }
-	| { phase: 'reasoning'; chars: number }
+	| { phase: 'reasoning'; chars: number; preview?: string }
 	| { phase: 'preparing-tool'; toolName: string; chars: number }
 	| { phase: 'streaming'; chars: number }
 	| { phase: 'running-tool'; toolName: string; summary: string };

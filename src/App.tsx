@@ -9,6 +9,7 @@ import type {
 } from './agent/types.js';
 import { AstraAgent } from './agent/AstraAgent.js';
 import { compactConversation } from './agent/context.js';
+import { buildProviderOptions } from './agent/effort.js';
 import { formatAgentError } from './agent/errors.js';
 import {
 	buildActiveModel,
@@ -20,7 +21,14 @@ import type {
 	PermissionDecision,
 	PermissionRequest,
 } from './agent/permissions.js';
-import { loadConfig, setProviderModel } from './config/config.js';
+import {
+	getReasoningEffort,
+	loadConfig,
+	ReasoningEffortSchema,
+	setProviderModel,
+	setReasoningEffort,
+	type ReasoningEffort,
+} from './config/config.js';
 import { HELP_TEXT, parseSlashCommand } from './commands/index.js';
 import { checkForUpdate } from './updater/index.js';
 import { ResponseView } from './components/ResponseView.js';
@@ -64,6 +72,7 @@ export function App() {
 	const [modelSummary, setModelSummary] = useState<ActiveModelSummary>(() =>
 		getActiveModelSummary(),
 	);
+	const [effort, setEffort] = useState<ReasoningEffort>(() => getReasoningEffort());
 	const [pendingPermission, setPendingPermission] = useState<PendingPermission | null>(null);
 	const [updateNotice, setUpdateNotice] = useState<string | null>(null);
 
@@ -176,6 +185,45 @@ export function App() {
 							return;
 						}
 						setStatus('selecting-model');
+						return;
+					}
+
+					case 'effort': {
+						if (cmd.level === undefined) {
+							const activeName = modelSummary.providerId ?? 'none';
+							const statusNote = modelSummary.providerId
+								? modelSummary.supportsEffort
+									? `active for "${activeName}"`
+									: `not applicable for "${activeName}" (uses model default)`
+								: 'no active provider yet';
+							appendNotice(
+								trimmed,
+								`Current reasoning effort: ${effort} (${statusNote}).\n` +
+									`Usage: /effort auto | low | medium | high\n` +
+									`Supported natively on: Anthropic, OpenAI, Google Gemini.`,
+							);
+							return;
+						}
+
+						const parsed = ReasoningEffortSchema.safeParse(cmd.level);
+						if (!parsed.success) {
+							appendNotice(
+								trimmed,
+								`Invalid effort "${cmd.level}". Choose one of: auto, low, medium, high.`,
+							);
+							return;
+						}
+
+						setReasoningEffort(parsed.data);
+						setEffort(parsed.data);
+						const applicability =
+							modelSummary.providerId && !modelSummary.supportsEffort
+								? `\nNote: "${modelSummary.providerId}" (openai-compatible) ignores effort settings and uses its own default.`
+								: '';
+						appendNotice(
+							trimmed,
+							`Reasoning effort set to "${parsed.data}" (saved to ~/.astra/config.json).${applicability}`,
+						);
 						return;
 					}
 
@@ -326,6 +374,8 @@ export function App() {
 			const controller = new AbortController();
 			abortRef.current = controller;
 
+			const effortMapping = buildProviderOptions(active.sdkAdapter, effort);
+
 			try {
 				const output = await agent.run(
 					{
@@ -335,6 +385,7 @@ export function App() {
 					},
 					{
 						model: active.model,
+						providerOptions: effortMapping.providerOptions,
 						cwd,
 						signal: controller.signal,
 						onPermissionRequest: requestPermission,
@@ -391,6 +442,8 @@ export function App() {
 			history,
 			compactedSummary,
 			sessionUsage,
+			modelSummary,
+			effort,
 			cwd,
 			stdout,
 			appendNotice,
@@ -452,6 +505,7 @@ export function App() {
 
 			<StatusBar
 				model={modelSummary}
+				effort={effort}
 				cwd={cwd}
 				usage={sessionUsage}
 				status={status}

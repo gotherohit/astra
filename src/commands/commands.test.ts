@@ -14,6 +14,8 @@ describe('parseSlashCommand', () => {
 			kind: 'model',
 			modelId: 'gpt-5.6-custom',
 		});
+		expect(parseSlashCommand('/effort')).toEqual({ kind: 'effort' });
+		expect(parseSlashCommand('/effort low')).toEqual({ kind: 'effort', level: 'low' });
 		expect(parseSlashCommand('/clear')).toEqual({ kind: 'clear' });
 		expect(parseSlashCommand('/compact')).toEqual({ kind: 'compact' });
 		expect(parseSlashCommand('/usage')).toEqual({ kind: 'usage' });

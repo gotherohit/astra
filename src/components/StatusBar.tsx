@@ -1,10 +1,12 @@
 import { Box, Text } from 'ink';
 import type { ActiveModelSummary } from '../agent/model.js';
 import type { AppStatus, SessionUsage } from '../agent/types.js';
+import type { ReasoningEffort } from '../config/config.js';
 import { BRAND } from '../theme/brand.js';
 
 interface StatusBarProps {
 	model: ActiveModelSummary;
+	effort: ReasoningEffort;
 	cwd: string;
 	usage: SessionUsage;
 	status: AppStatus;
@@ -16,7 +18,7 @@ function shortenPath(fullPath: string, maxLen: number = 28): string {
 	return '…' + fullPath.slice(fullPath.length - (maxLen - 1));
 }
 
-export function StatusBar({ model, cwd, usage, status, hasSummary }: StatusBarProps) {
+export function StatusBar({ model, effort, cwd, usage, status, hasSummary }: StatusBarProps) {
 	const modelLabel =
 		model.providerId && model.modelId
 			? `${model.providerId}/${model.modelId}`
@@ -50,6 +52,11 @@ export function StatusBar({ model, cwd, usage, status, hasSummary }: StatusBarPr
 				</Text>
 			</Box>
 			<Box gap={2} flexShrink={0}>
+				{model.supportsEffort && (
+					<Text color="gray" dimColor>
+						effort:{effort}
+					</Text>
+				)}
 				{hasSummary && (
 					<Text color={BRAND.orange} dimColor>
 						[compacted]

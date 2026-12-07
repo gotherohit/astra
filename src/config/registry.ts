@@ -83,6 +83,10 @@ const ALLOWED_HOSTS = [
 // below is to make sure we are shipping right bundled schema in line with the maintained one
 const BUNDLED: Registry = RegistrySchema.parse(bundledJson);
 
+export function getBundledRegistry(): Registry {
+	return BUNDLED;
+}
+
 // few helpers function
 
 // throws error if base url is outside allowed list
