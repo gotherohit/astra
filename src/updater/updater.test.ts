@@ -86,11 +86,11 @@ describe('updater', () => {
 		expect(detectPackageManager('C:\\Users\\me\\.bun\\bin\\astra')).toBe('bun');
 		expect(detectPackageManager('C:\\Program Files\\nodejs\\node_modules\\astra')).toBe('npm');
 
-		expect(getInstallCommand('npm', '@gotherohit/astra').display).toBe(
-			'npm install -g @gotherohit/astra@latest',
+		expect(getInstallCommand('npm', '@gotherohit/astra', '0.4.0').display).toBe(
+			'npm install -g @gotherohit/astra@0.4.0',
 		);
-		expect(getInstallCommand('pnpm', '@gotherohit/astra').display).toBe(
-			'pnpm add -g @gotherohit/astra@latest',
+		expect(getInstallCommand('pnpm', '@gotherohit/astra', '0.4.0').display).toBe(
+			'pnpm add -g @gotherohit/astra@0.4.0',
 		);
 	});
 });

@@ -165,12 +165,16 @@ export function isLocalDevCheckout(scriptPath: string = process.argv[1] ?? ''): 
 	return existsSync(join(projectRoot, '.git'));
 }
 
-export function getInstallCommand(pm: PackageManager, packageName: string): {
+export function getInstallCommand(
+	pm: PackageManager,
+	packageName: string,
+	targetVersion: string = 'latest',
+): {
 	bin: string;
 	args: string[];
 	display: string;
 } {
-	const spec = `${packageName}@latest`;
+	const spec = `${packageName}@${targetVersion}`;
 	switch (pm) {
 		case 'pnpm':
 			return { bin: 'pnpm', args: ['add', '-g', spec], display: `pnpm add -g ${spec}` };
@@ -212,7 +216,7 @@ export async function runSelfUpdate(options: { force?: boolean } = {}): Promise<
 	}
 
 	const pm = detectPackageManager();
-	const cmd = getInstallCommand(pm, packageName);
+	const cmd = getInstallCommand(pm, packageName, check.latestVersion);
 	console.log(
 		`Updating ${packageName}: v${currentVersion} → v${check.latestVersion}\nRunning: ${cmd.display}\n`,
 	);
