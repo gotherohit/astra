@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { Box, Text, useApp, useInput } from 'ink';
 import Spinner from 'ink-spinner';
 import type {
@@ -21,6 +21,7 @@ import type {
 } from './agent/permissions.js';
 import { loadConfig, setProviderModel } from './config/config.js';
 import { HELP_TEXT, parseSlashCommand } from './commands/index.js';
+import { checkForUpdate } from './updater/index.js';
 import { Header } from './components/Header.js';
 import { ResponseView } from './components/ResponseView.js';
 import { PromptInput } from './components/PromptInput.js';
@@ -59,8 +60,25 @@ export function App() {
 		getActiveModelSummary(),
 	);
 	const [pendingPermission, setPendingPermission] = useState<PendingPermission | null>(null);
+	const [updateNotice, setUpdateNotice] = useState<string | null>(null);
 
 	const abortRef = useRef<AbortController | null>(null);
+
+	// Non-blocking background update check (24h cached)
+	useEffect(() => {
+		let active = true;
+		void checkForUpdate().then((res) => {
+			if (!active) return;
+			if (res.status === 'update-available') {
+				setUpdateNotice(
+					`Update available: v${res.currentVersion} → v${res.latestVersion} — run "astra update"`,
+				);
+			}
+		});
+		return () => {
+			active = false;
+		};
+	}, []);
 
 	const appendNotice = useCallback((userPrompt: string, notice: string) => {
 		setHistory((prev) => [
@@ -240,6 +258,27 @@ export function App() {
 						exit();
 						return;
 
+					case 'update': {
+						setStatus('running');
+						try {
+							const res = await checkForUpdate({ force: true });
+							if (res.status === 'update-available') {
+								const msg = `Update available: v${res.currentVersion} → v${res.latestVersion} — exit and run \`astra update\``;
+								setUpdateNotice(
+									`Update available: v${res.currentVersion} → v${res.latestVersion} — run "astra update"`,
+								);
+								appendNotice(trimmed, msg);
+							} else if (res.status === 'up-to-date') {
+								appendNotice(trimmed, `Astra is up to date (v${res.currentVersion}).`);
+							} else {
+								appendNotice(trimmed, `Update check unavailable: ${res.reason}`);
+							}
+						} finally {
+							setStatus('idle');
+						}
+						return;
+					}
+
 					case 'unknown':
 						appendNotice(
 							trimmed,
@@ -340,7 +379,7 @@ export function App() {
 
 	return (
 		<Box flexDirection="column" padding={1}>
-			<Header />
+			<Header updateNotice={updateNotice} />
 			<ResponseView history={history} liveTurn={liveTurn} sessionKey={sessionKey} />
 
 			{status === 'running' && liveTurn.length === 0 && pendingPermission === null && (

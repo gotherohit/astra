@@ -1,26 +1,48 @@
-// "render" is an Ink function that boots up a React app in the terminal
-// It is equivalent of ReactDOM.render() in a browser app
-
-import { render } from 'ink'
-// createElement is a React's way of creating Component instance
-// writing <App /> in JSX is exactly same the same as createElement(App)
-// We use createElement here to show what jsx actually compiles to
-
+#!/usr/bin/env node
+import { render } from 'ink';
 import { createElement } from 'react';
-
-// Our root componenet 
-
 import { App } from './App.js';
+import { PACKAGE_META } from './meta.js';
+import { runSelfUpdate } from './updater/index.js';
+
+const CLI_HELP = `${PACKAGE_META.name} v${PACKAGE_META.version}
+An agentic terminal UI harness built with React + Ink.
+
+Usage:
+  astra                 Launch the interactive terminal harness
+  astra update          Update to the latest version from npm
+  astra --version, -v   Show installed version
+  astra --help, -h      Show this help message`;
 
 async function main() {
+	const args = process.argv.slice(2);
+	const first = args[0];
 
-	// render() starts the Ink app in Terminal and returns control handles 
-	// { waitUntilExit } is destructuring - we pull that one property out of the object returned by render()
+	if (first === '--version' || first === '-v') {
+		console.log(`${PACKAGE_META.name} v${PACKAGE_META.version}`);
+		return;
+	}
+
+	if (first === '--help' || first === '-h') {
+		console.log(CLI_HELP);
+		return;
+	}
+
+	if (first === 'update') {
+		const force = args.includes('--force') || args.includes('-f');
+		const exitCode = await runSelfUpdate({ force });
+		process.exitCode = exitCode;
+		return;
+	}
+
+	if (first !== undefined) {
+		console.error(`Unknown argument: "${first}"\n\n${CLI_HELP}`);
+		process.exitCode = 1;
+		return;
+	}
+
 	const { waitUntilExit } = render(createElement(App));
-
-	// waitUntilExit() returns a promise that gets resolved only when we type Ctrl+c, the effect is it stops the execution of the function main() unntil we press ctrl+c resulting in app not exiting  imeediately after render() returns. Node process remains alive and app is running. 
 	await waitUntilExit();
+}
 
- }
-
- main();
+void main();

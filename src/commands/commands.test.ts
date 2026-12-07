@@ -19,6 +19,7 @@ describe('parseSlashCommand', () => {
 		expect(parseSlashCommand('/usage')).toEqual({ kind: 'usage' });
 		expect(parseSlashCommand('/permissions')).toEqual({ kind: 'permissions', reset: false });
 		expect(parseSlashCommand('/permissions reset')).toEqual({ kind: 'permissions', reset: true });
+		expect(parseSlashCommand('/update')).toEqual({ kind: 'update' });
 		expect(parseSlashCommand('/exit')).toEqual({ kind: 'exit' });
 		expect(parseSlashCommand('/unknown-cmd')).toEqual({ kind: 'unknown', raw: '/unknown-cmd' });
 	});

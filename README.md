@@ -1,4 +1,4 @@
-# Astra (`astra-tui`)
+# Astra (`@gotherohit/astra`)
 
 An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**, and the **Vercel AI SDK**. Designed with strict separation between core agent logic and terminal UI, token efficiency, and security-first tool permissions.
 
@@ -24,17 +24,43 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - Multi-step streaming loop with parallel execution for safe read-only tool batches.
   - Bounded conversation history, head+tail tool output truncation for the LLM, and `/compact` conversation summarization.
   - Automatic loading of workspace instructions (`ASTRA.md`, `CLAUDE.md`, or `GEMINI.md`).
-- **Clean Terminal UX**
-  - Flicker-free scrollback via Ink `<Static>`, preserved tool-call history, terminal markdown/code block rendering, live status bar, Up/Down prompt history, and `Esc` cancellation for in-flight runs.
+- **Built-in Update Check & Self-Update**
+  - Non-blocking background update check (24h cached) notifies you in the header when a newer version is available on npm.
+  - Run `astra update` from your terminal to upgrade to the latest release without touching `~/.astra/` config or credentials.
 
-## Getting Started
+## Installation
 
 ### Prerequisites
 
-- **Node.js 22+** (tested on Node 24)
-- An API key for OpenAI / Anthropic, or a local Ollama instance
+- **Node.js 22+**
 
-### Install & Run
+### Global Install (npm)
+
+```bash
+npm install -g @gotherohit/astra
+astra
+```
+
+Or run directly without installing:
+
+```bash
+npx @gotherohit/astra
+```
+
+### Updating
+
+```bash
+astra update
+```
+
+### Install Directly from GitHub (before npm publish)
+
+```bash
+npm install -g github:gotherohit/astra
+astra
+```
+
+### Local Development
 
 ```bash
 git clone https://github.com/gotherohit/astra.git
@@ -43,16 +69,26 @@ npm install
 npm run dev
 ```
 
-For a production build:
+To test the global `astra` command from your local checkout:
 
 ```bash
 npm run build
-npm start
+npm link
+astra
 ```
 
 On first launch, run `/config` inside Astra to choose a provider, select or enter a model ID, and configure your API key (or rely on `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` in your environment).
 
-## Commands & Shortcuts
+## CLI Usage
+
+```bash
+astra                 # Launch the interactive terminal harness
+astra update          # Update @gotherohit/astra to the latest version
+astra --version       # Show installed version
+astra --help          # Show CLI help
+```
+
+## Slash Commands & Shortcuts
 
 | Command | Description |
 | --- | --- |
@@ -61,6 +97,7 @@ On first launch, run `/config` inside Astra to choose a provider, select or ente
 | `/usage` | Show session token usage and turn count |
 | `/compact` | Summarize earlier turns into compact working memory |
 | `/permissions [reset]` | View or clear session-approved tools |
+| `/update` | Check npm for a newer version of Astra |
 | `/clear` | Clear conversation history |
 | `/help` | Display commands and shortcuts |
 | `/exit` | Exit Astra |
@@ -73,7 +110,8 @@ On first launch, run `/config` inside Astra to choose a provider, select or ente
 
 ```text
 src/
-├── index.tsx                  # Ink entrypoint
+├── index.tsx                  # CLI entrypoint (shebang, --version, --help, update, Ink boot)
+├── meta.ts                    # Dynamic package name/version loader
 ├── App.tsx                    # Root TUI state & command orchestration
 ├── agent/
 │   ├── AstraAgent.ts          # Multi-step streaming loop, parallel tool batching, cancellation
@@ -85,12 +123,20 @@ src/
 │   └── tools/                 # read, glob, grep, write, edit, bash, web_fetch
 ├── commands/                  # Slash command parser & help text
 ├── components/                # Ink UI components (ResponseView, PermissionPrompt, ConfigWizard, etc.)
-└── config/                    # ~/.astra/config.json, provider registry, credential stores
+├── config/                    # ~/.astra/config.json, provider registry, credential stores
+└── updater/                   # Cached npm update checker & `astra update` self-updater
 ```
 
-## Development & Tests
+## Development & Releases
 
 ```bash
 npm run build          # Strict TypeScript compilation (tsc)
 npm test -- --run      # Run unit test suite (Vitest)
+```
+
+To release a new version to npm (via [publish.yml](.github/workflows/publish.yml)):
+
+```bash
+npm version patch      # or minor / major — updates package.json and creates a v* git tag
+git push origin main --follow-tags
 ```

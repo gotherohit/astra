@@ -6,6 +6,7 @@ export type SlashCommand =
 	| { kind: 'compact' }
 	| { kind: 'usage' }
 	| { kind: 'permissions'; reset: boolean }
+	| { kind: 'update' }
 	| { kind: 'exit' }
 	| { kind: 'unknown'; raw: string };
 
@@ -34,6 +35,8 @@ export function parseSlashCommand(input: string): SlashCommand | null {
 			return { kind: 'usage' };
 		case '/permissions':
 			return { kind: 'permissions', reset: rest.toLowerCase() === 'reset' };
+		case '/update':
+			return { kind: 'update' };
 		case '/exit':
 		case '/quit':
 			return { kind: 'exit' };
@@ -49,6 +52,7 @@ export const HELP_TEXT = [
 	'  /usage               Show session token usage and turn count',
 	'  /compact             Summarize earlier turns to free context budget',
 	'  /permissions [reset] View or clear session-approved tools',
+	'  /update              Check npm for a newer version of Astra',
 	'  /clear               Clear conversation history',
 	'  /help                Show this help message',
 	'  /exit                Exit Astra',

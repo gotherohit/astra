@@ -1,13 +1,45 @@
 {
-	"name": "astra-tui",
+	"name": "@gotherohit/astra",
 	"version": "0.1.0",
 	"description": "An agentic terminal UI harness built with React + Ink",
 	"type": "module",
+	"bin": {
+		"astra": "./dist/index.js"
+	},
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"engines": {
+		"node": ">=22.0.0"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/gotherohit/astra.git"
+	},
+	"homepage": "https://github.com/gotherohit/astra#readme",
+	"bugs": {
+		"url": "https://github.com/gotherohit/astra/issues"
+	},
+	"keywords": [
+		"ai",
+		"agent",
+		"cli",
+		"tui",
+		"harness",
+		"ink",
+		"coding-agent"
+	],
 	"scripts": {
 		"dev": "tsx src/index.tsx",
 		"build": "tsc",
 		"start": "node dist/index.js",
-		"test": "vitest"
+		"test": "vitest",
+		"prepare": "npm run build",
+		"prepublishOnly": "npm run build && npm test -- --run"
 	},
 	"dependencies": {
 		"@ai-sdk/anthropic": "^4.0.1",
