@@ -213,4 +213,43 @@ describe('AstraAgent', () => {
 		expect(activities).toContain('reasoning');
 		expect(activities).toContain('preparing-tool');
 	});
+
+	test('automatically retries without providerOptions when a legacy model rejects effort options', async () => {
+		const unsupportedErr = Object.assign(
+			new Error("Unsupported parameter: 'reasoning.effort' is not supported for gpt-4o."),
+			{ statusCode: 400 },
+		);
+
+		streamTextMock
+			.mockImplementationOnce((opts: { onError?: (e: { error: unknown }) => void; providerOptions?: unknown }) => {
+				expect(opts.providerOptions).toBeDefined();
+				opts.onError?.({ error: unsupportedErr });
+				return {
+					fullStream: (async function* () {})(),
+					textStream: (async function* () {})(),
+					toolCalls: Promise.resolve([]),
+					usage: Promise.resolve({ inputTokens: 0, outputTokens: 0, totalTokens: 0 }),
+					responseMessages: Promise.resolve([]),
+				};
+			})
+			.mockImplementationOnce((opts: { providerOptions?: unknown }) => {
+				expect(opts.providerOptions).toBeUndefined();
+				return makeStreamResult({ chunks: ['Fallback worked!'], toolCalls: [] });
+			});
+
+		const agent = new AstraAgent();
+		const output = await agent.run(
+			{ prompt: 'hello', conversationHistory: [] },
+			{
+				model: fakeModel,
+				providerOptions: { openai: { reasoningEffort: 'medium' } },
+				cwd: workdir,
+				onToken: () => {},
+			},
+		);
+
+		expect(output.response).toBe('Fallback worked!');
+		expect(output.segments.some((s) => s.type === 'notice' && s.message.includes('not supported'))).toBe(true);
+		expect(streamTextMock).toHaveBeenCalledTimes(2);
+	});
 });

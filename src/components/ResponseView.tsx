@@ -38,6 +38,13 @@ function renderSegment(seg: Segment, index: number, isLiveLast: boolean) {
 					↳ {seg.output}
 				</Text>
 			);
+
+		case 'notice':
+			return (
+				<Text key={index} color="gray" dimColor wrap="wrap">
+					ℹ {seg.message}
+				</Text>
+			);
 	}
 }
 

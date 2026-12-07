@@ -7,7 +7,8 @@ export type AppStatus = 'idle' | 'running' | 'configuring' | 'selecting-model';
 
 export type AgentEvent =
 	| { type: 'tool-call'; toolName: string; input: unknown; summary?: string }
-	| { type: 'tool-result'; toolName: string; output: string; isError?: boolean };
+	| { type: 'tool-result'; toolName: string; output: string; isError?: boolean }
+	| { type: 'notice'; message: string };
 
 export type AgentActivity =
 	| { phase: 'connecting'; step: number }

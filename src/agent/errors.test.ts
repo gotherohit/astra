@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { formatAgentError } from './errors.js';
+import { formatAgentError, isUnsupportedProviderOptionError } from './errors.js';
 
 describe('formatAgentError', () => {
 	test('formats 429 credit/quota API error concisely without headers or stack trace', () => {
@@ -52,5 +52,32 @@ describe('formatAgentError', () => {
 		expect(formatted).toContain('http://127.0.0.1:11434/v1/chat/completions');
 		expect(formatted).toContain('ECONNREFUSED');
 		expect(formatted).toContain('/config');
+	});
+
+	test('isUnsupportedProviderOptionError matches 400 reasoning/thinking rejections only', () => {
+		expect(
+			isUnsupportedProviderOptionError({
+				statusCode: 400,
+				message: "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
+			}),
+		).toBe(true);
+		expect(
+			isUnsupportedProviderOptionError({
+				statusCode: 400,
+				message: 'thinking.type adaptive is not supported on claude-3-5-sonnet',
+			}),
+		).toBe(true);
+		expect(
+			isUnsupportedProviderOptionError({
+				statusCode: 400,
+				message: 'context length exceeded',
+			}),
+		).toBe(false);
+		expect(
+			isUnsupportedProviderOptionError({
+				statusCode: 429,
+				message: 'reasoning effort rate limit',
+			}),
+		).toBe(false);
 	});
 });

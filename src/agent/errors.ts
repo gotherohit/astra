@@ -135,3 +135,19 @@ export function formatAgentError(err: unknown): string {
 
 	return detail;
 }
+
+const UNSUPPORTED_OPTION_PATTERN =
+	/\b(reasoning[_.\s-]?effort|thinking[_.\s-]?(config|level|budget|type|display)?|effort)\b/i;
+
+/**
+ * Returns true when a provider rejected our request with HTTP 400/422 specifically
+ * because the selected model (e.g. a legacy custom model) does not support
+ * reasoning/thinking/effort providerOptions.
+ */
+export function isUnsupportedProviderOptionError(err: unknown): boolean {
+	if (typeof err !== 'object' || err === null) return false;
+	const e = unwrapError(err);
+	if (e.statusCode !== 400 && e.statusCode !== 422) return false;
+	const detail = `${extractApiMessage(e) ?? ''} ${e.responseBody ?? ''}`;
+	return UNSUPPORTED_OPTION_PATTERN.test(detail);
+}

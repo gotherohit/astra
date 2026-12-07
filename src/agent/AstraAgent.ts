@@ -17,6 +17,7 @@ import {
 import { PermissionManager, type PermissionPromptHandler } from './permissions.js';
 import { buildBoundedMessages, truncateForModel } from './context.js';
 import type { StreamProviderOptions } from './effort.js';
+import { isUnsupportedProviderOptionError } from './errors.js';
 
 export interface RunOptions {
 	model: LanguageModel;
@@ -64,6 +65,7 @@ export class AstraAgent {
 	private async step(
 		messages: ModelMessage[],
 		options: RunOptions,
+		providerOptions: StreamProviderOptions,
 		systemPrompt: string,
 		stepNum: number,
 		onStepToken: (delta: string) => void,
@@ -77,9 +79,7 @@ export class AstraAgent {
 			messages,
 			tools: buildModelTools(),
 			abortSignal: options.signal,
-			...(options.providerOptions !== undefined
-				? { providerOptions: options.providerOptions }
-				: {}),
+			...(providerOptions !== undefined ? { providerOptions } : {}),
 			// Suppress AI SDK's default console.error dump and capture the real error cleanly
 			onError: ({ error }) => {
 				streamError = error;
@@ -199,6 +199,7 @@ export class AstraAgent {
 
 		let usage: LanguageModelUsage | undefined;
 		let lastText = '';
+		let activeProviderOptions = options.providerOptions;
 
 		try {
 			for (let stepNum = 0; stepNum < maxSteps; stepNum++) {
@@ -212,7 +213,39 @@ export class AstraAgent {
 					};
 				}
 
-				const step = await this.step(messages, options, systemPrompt, stepNum, pushToken);
+				let step: StepResult;
+				try {
+					step = await this.step(
+						messages,
+						options,
+						activeProviderOptions,
+						systemPrompt,
+						stepNum,
+						pushToken,
+					);
+				} catch (err) {
+					if (
+						activeProviderOptions !== undefined &&
+						isUnsupportedProviderOptionError(err)
+					) {
+						activeProviderOptions = undefined;
+						pushEvent({
+							type: 'notice',
+							message:
+								'Reasoning effort is not supported by this model — retrying with model defaults.',
+						});
+						step = await this.step(
+							messages,
+							options,
+							undefined,
+							systemPrompt,
+							stepNum,
+							pushToken,
+						);
+					} else {
+						throw err;
+					}
+				}
 				usage = usage === undefined ? step.usage : addUsage(usage, step.usage);
 				if (step.text !== '') {
 					lastText = step.text;
