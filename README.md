@@ -20,9 +20,10 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - Interactive approval prompts (**Allow once**, **Allow for this session**, **Deny**) for mutating/network tools and out-of-workspace file access.
   - Escalates destructive shell commands and out-of-workspace writes to high risk (never auto-approved by session allow).
   - Fails closed if no approval handler is attached.
-- **Token-Efficient Agent Loop**
-  - Multi-step streaming loop with parallel execution for safe read-only tool batches.
-  - Bounded conversation history, head+tail tool output truncation for the LLM, and `/compact` conversation summarization.
+- **Token-Efficient Agent Loop & Session Persistence**
+  - Multi-step streaming loop with parallel execution for safe read-only tool batches, live reasoning/tool-prep telemetry, and provider-aware `/effort` controls.
+  - Industry-grade `/compact [focus]` (tool-aware structured summarization, sliding-window recent-turn retention, token savings stats, and automatic compaction near context budget).
+  - Per-folder session history saved automatically in `~/.astra/sessions/` — resume any past session in a workspace via `/resume` or `astra --resume`, plus persistent Up/Down prompt history in `~/.astra/history.json`.
   - Automatic loading of workspace instructions (`ASTRA.md`, `CLAUDE.md`, or `GEMINI.md`).
 - **Built-in Update Check & Self-Update**
   - Non-blocking background update check (24h cached) notifies you in the header when a newer version is available on npm.
@@ -83,6 +84,7 @@ On first launch, run `/config` inside Astra to choose a provider, select or ente
 
 ```bash
 astra                 # Launch the interactive terminal harness
+astra --resume, -r    # Pick and resume a saved session in the current folder
 astra update          # Update @gotherohit/astra to the latest version
 astra --version       # Show installed version
 astra --help          # Show CLI help
@@ -95,11 +97,13 @@ astra --help          # Show CLI help
 | `/config` | Interactive provider, model, and API key setup |
 | `/model [model-id]` | Switch models or add/save any custom model ID immediately |
 | `/effort [level]` | Set reasoning effort (`auto`, `low`, `medium`, `high`) on supported providers |
+| `/resume` | Pick and resume any saved session in the current folder (alias: `/sessions`) |
+| `/new` | Start a fresh session while keeping prior sessions saved |
+| `/compact [focus]` | Compact older turns into structured working memory (keeps recent turns) |
 | `/usage` | Show session token usage and turn count |
-| `/compact` | Summarize earlier turns into compact working memory |
 | `/permissions [reset]` | View or clear session-approved tools |
 | `/update` | Check npm for a newer version of Astra |
-| `/clear` | Clear conversation history |
+| `/clear` | Clear screen and start a fresh session |
 | `/help` | Display commands and shortcuts |
 | `/exit` | Exit Astra |
 

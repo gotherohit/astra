@@ -1,12 +1,34 @@
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { buildBoundedMessages, truncateForModel } from './context.js';
+import type { LanguageModel } from 'ai';
+
+const generateTextMock = vi.fn();
+
+vi.mock('ai', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('ai')>();
+	return {
+		...actual,
+		generateText: (...args: unknown[]) => generateTextMock(...args),
+	};
+});
+
+import {
+	buildBoundedMessages,
+	compactConversation,
+	serializeTurnForCompaction,
+	shouldAutoCompact,
+	truncateForModel,
+} from './context.js';
 import { buildSystemPrompt } from './systemPrompt.js';
 import type { ConversationTurn } from './types.js';
 
 describe('context & system prompt', () => {
+	beforeEach(() => {
+		generateTextMock.mockReset();
+	});
+
 	test('truncateForModel preserves head and tail with omission notice', () => {
 		const big = 'A'.repeat(500) + 'B'.repeat(500);
 		const clipped = truncateForModel(big, 200);
@@ -35,6 +57,59 @@ describe('context & system prompt', () => {
 		expect(contents.some((c) => c === 'turn 2')).toBe(true);
 		expect(contents.some((c) => c === 'turn 3')).toBe(true);
 		expect(contents[contents.length - 1]).toBe('new question');
+	});
+
+	test('serializeTurnForCompaction includes tool-call and tool-result traces', () => {
+		const serialized = serializeTurnForCompaction({
+			id: '1',
+			userPrompt: 'Fix bug in App.tsx',
+			agentResponse: 'Fixed it.',
+			segments: [
+				{ type: 'tool-call', toolName: 'edit', input: { filePath: 'src/App.tsx' }, summary: 'src/App.tsx' },
+				{ type: 'tool-result', toolName: 'edit', output: 'Edited src/App.tsx: replaced 1 occurrence.' },
+			],
+			timestamp: new Date(),
+		});
+		expect(serialized).toContain('Called edit(src/App.tsx)');
+		expect(serialized).toContain('Edited src/App.tsx');
+	});
+
+	test('shouldAutoCompact triggers only when real turns exceed window and threshold', () => {
+		const bigTurn = (id: string): ConversationTurn => ({
+			id,
+			userPrompt: 'x'.repeat(200),
+			agentResponse: 'y'.repeat(200),
+			timestamp: new Date(),
+		});
+		expect(shouldAutoCompact([bigTurn('1'), bigTurn('2')], 500)).toBe(false);
+		expect(shouldAutoCompact([bigTurn('1'), bigTurn('2'), bigTurn('3')], 500)).toBe(true);
+	});
+
+	test('compactConversation keeps recent turns verbatim, passes focus, and computes savings', async () => {
+		generateTextMock.mockResolvedValueOnce({
+			text: '## Goal & Constraints\n- Build Astra',
+			usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+		});
+
+		const history: ConversationTurn[] = [
+			{ id: '1', userPrompt: 'older 1 ' + 'a'.repeat(400), agentResponse: 'resp 1 ' + 'b'.repeat(400), timestamp: new Date() },
+			{ id: '2', userPrompt: 'older 2 ' + 'c'.repeat(400), agentResponse: 'resp 2 ' + 'd'.repeat(400), timestamp: new Date() },
+			{ id: '3', userPrompt: 'recent 1', agentResponse: 'recent resp 1', timestamp: new Date() },
+			{ id: '4', userPrompt: 'recent 2', agentResponse: 'recent resp 2', timestamp: new Date() },
+		];
+
+		const res = await compactConversation(history, {} as LanguageModel, {
+			focus: 'focus on tools',
+		});
+
+		expect(res.compactedTurnCount).toBe(2);
+		expect(res.keptTurns.map((t) => t.id)).toEqual(['3', '4']);
+		expect(res.savedPercent).toBeGreaterThan(50);
+		expect(generateTextMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				system: expect.stringContaining('focus on tools'),
+			}),
+		);
 	});
 
 	test('buildSystemPrompt includes cwd and loads workspace project instructions', () => {

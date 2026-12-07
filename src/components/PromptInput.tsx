@@ -20,6 +20,8 @@ export function PromptInput({
 }: PromptInputProps) {
 	const [historyIndex, setHistoryIndex] = useState<number>(-1);
 	const [draft, setDraft] = useState<string>('');
+	// Bumping cursorKey remounts TextInput so ink-text-input places cursor at end of recalled prompt
+	const [cursorKey, setCursorKey] = useState<number>(0);
 
 	useEffect(() => {
 		if (value === '') {
@@ -37,10 +39,12 @@ export function PromptInput({
 					const nextIdx = promptHistory.length - 1;
 					setHistoryIndex(nextIdx);
 					onChange(promptHistory[nextIdx] ?? '');
+					setCursorKey((k) => k + 1);
 				} else if (historyIndex > 0) {
 					const nextIdx = historyIndex - 1;
 					setHistoryIndex(nextIdx);
 					onChange(promptHistory[nextIdx] ?? '');
+					setCursorKey((k) => k + 1);
 				}
 			} else if (key.downArrow) {
 				if (historyIndex === -1) return;
@@ -48,9 +52,11 @@ export function PromptInput({
 					const nextIdx = historyIndex + 1;
 					setHistoryIndex(nextIdx);
 					onChange(promptHistory[nextIdx] ?? '');
+					setCursorKey((k) => k + 1);
 				} else {
 					setHistoryIndex(-1);
 					onChange(draft);
+					setCursorKey((k) => k + 1);
 				}
 			}
 		},
@@ -68,6 +74,7 @@ export function PromptInput({
 				</Text>
 			) : (
 				<TextInput
+					key={cursorKey}
 					value={value}
 					onChange={onChange}
 					onSubmit={(submitted) => {

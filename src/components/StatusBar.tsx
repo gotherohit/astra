@@ -27,7 +27,9 @@ export function StatusBar({ model, effort, cwd, usage, status, hasSummary }: Sta
 	const hint =
 		status === 'running'
 			? 'Esc: cancel'
-			: status === 'configuring' || status === 'selecting-model'
+			: status === 'configuring' ||
+				  status === 'selecting-model' ||
+				  status === 'selecting-session'
 				? 'Esc: back'
 				: '/help';
 

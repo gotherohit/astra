@@ -8,7 +8,7 @@ import type {
 	SessionUsage,
 } from './agent/types.js';
 import { AstraAgent } from './agent/AstraAgent.js';
-import { compactConversation } from './agent/context.js';
+import { compactConversation, shouldAutoCompact } from './agent/context.js';
 import { buildProviderOptions } from './agent/effort.js';
 import { formatAgentError } from './agent/errors.js';
 import {
@@ -31,10 +31,13 @@ import {
 } from './config/config.js';
 import { HELP_TEXT, parseSlashCommand } from './commands/index.js';
 import { checkForUpdate } from './updater/index.js';
+import { appendPromptHistory, loadPromptHistory } from './storage/promptHistory.js';
+import { loadSession, saveSession } from './storage/sessions.js';
 import { ResponseView } from './components/ResponseView.js';
 import { PromptInput } from './components/PromptInput.js';
 import { ConfigWizard } from './components/ConfigWizard.js';
 import { ModelPicker } from './components/ModelPicker.js';
+import { SessionPicker } from './components/SessionPicker.js';
 import { PermissionPrompt } from './components/PermissionPrompt.js';
 import { StatusBar } from './components/StatusBar.js';
 import { ActivityIndicator } from './components/ActivityIndicator.js';
@@ -53,12 +56,21 @@ const EMPTY_USAGE: SessionUsage = {
 	turns: 0,
 };
 
-export function App() {
+export interface AppProps {
+	openSessionPickerOnStart?: boolean;
+}
+
+export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 	const { exit } = useApp();
 	const { stdout } = useStdout();
 	const cwd = process.cwd();
 
-	const [status, setStatus] = useState<AppStatus>('idle');
+	const [status, setStatus] = useState<AppStatus>(
+		openSessionPickerOnStart ? 'selecting-session' : 'idle',
+	);
+	const [sessionId, setSessionId] = useState<string>(() => crypto.randomUUID());
+	const sessionCreatedAtRef = useRef<Date>(new Date());
+
 	const [currentPrompt, setCurrentPrompt] = useState<string>('');
 	const [activePrompt, setActivePrompt] = useState<string | null>(null);
 	const [activity, setActivity] = useState<AgentActivity | null>(null);
@@ -66,7 +78,7 @@ export function App() {
 	const [history, setHistory] = useState<ConversationTurn[]>([]);
 	const [sessionKey, setSessionKey] = useState<number>(0);
 	const [liveTurn, setLiveTurn] = useState<Segment[]>([]);
-	const [promptHistory, setPromptHistory] = useState<string[]>([]);
+	const [promptHistory, setPromptHistory] = useState<string[]>(() => loadPromptHistory());
 	const [compactedSummary, setCompactedSummary] = useState<string | undefined>(undefined);
 	const [sessionUsage, setSessionUsage] = useState<SessionUsage>(EMPTY_USAGE);
 	const [modelSummary, setModelSummary] = useState<ActiveModelSummary>(() =>
@@ -111,6 +123,46 @@ export function App() {
 		setModelSummary(getActiveModelSummary());
 	}, []);
 
+	const startFreshSession = useCallback(() => {
+		stdout.write('\x1b[2J\x1b[3J\x1b[H');
+		setSessionId(crypto.randomUUID());
+		sessionCreatedAtRef.current = new Date();
+		setHistory([]);
+		setCompactedSummary(undefined);
+		setSessionUsage(EMPTY_USAGE);
+		setSessionKey((k) => k + 1);
+		setStatus('idle');
+	}, [stdout]);
+
+	const resumeSavedSession = useCallback(
+		(targetSessionId: string) => {
+			const loaded = loadSession(cwd, targetSessionId);
+			if (loaded === null) {
+				appendNotice('/resume', `Could not load session "${targetSessionId}".`);
+				setStatus('idle');
+				return;
+			}
+			stdout.write('\x1b[2J\x1b[3J\x1b[H');
+			setSessionId(loaded.id);
+			sessionCreatedAtRef.current = loaded.createdAt;
+			setCompactedSummary(loaded.compactedSummary);
+			setSessionUsage(loaded.usage);
+			setHistory([
+				...loaded.turns,
+				{
+					id: crypto.randomUUID(),
+					userPrompt: '/resume',
+					agentResponse: `Resumed session "${loaded.title}" (${loaded.usage.turns} turn${loaded.usage.turns === 1 ? '' : 's'}, ${loaded.usage.totalTokens.toLocaleString()} tokens).`,
+					timestamp: new Date(),
+					isSystemNotice: true,
+				},
+			]);
+			setSessionKey((k) => k + 1);
+			setStatus('idle');
+		},
+		[cwd, stdout, appendNotice],
+	);
+
 	const requestPermission = useCallback(
 		(request: PermissionRequest): Promise<PermissionDecision> => {
 			return new Promise<PermissionDecision>((resolve) => {
@@ -139,7 +191,11 @@ export function App() {
 			abortRef.current?.abort();
 			return;
 		}
-		if (status === 'configuring' || status === 'selecting-model') {
+		if (
+			status === 'configuring' ||
+			status === 'selecting-model' ||
+			status === 'selecting-session'
+		) {
 			refreshModelSummary();
 			setStatus('idle');
 		}
@@ -150,9 +206,7 @@ export function App() {
 			const trimmed = value.trim();
 			if (trimmed === '' || status === 'running') return;
 
-			setPromptHistory((prev) =>
-				prev[prev.length - 1] === trimmed ? prev : [...prev, trimmed],
-			);
+			setPromptHistory((prev) => appendPromptHistory(trimmed, prev));
 			setCurrentPrompt('');
 
 			// --- Slash commands ---
@@ -227,12 +281,13 @@ export function App() {
 						return;
 					}
 
+					case 'resume':
+						setStatus('selecting-session');
+						return;
+
+					case 'new':
 					case 'clear':
-						// Clear visible terminal + scrollback so Ink's remounted <Static> draws a single clean header
-						stdout.write('\x1b[2J\x1b[3J\x1b[H');
-						setHistory([]);
-						setCompactedSummary(undefined);
-						setSessionKey((k) => k + 1);
+						startFreshSession();
 						return;
 
 					case 'usage':
@@ -240,11 +295,12 @@ export function App() {
 							trimmed,
 							[
 								'Session Token Usage:',
+								`- Session ID: ${sessionId.slice(0, 8)}`,
 								`- Turns: ${sessionUsage.turns}`,
 								`- Input tokens: ${sessionUsage.inputTokens.toLocaleString()}`,
 								`- Output tokens: ${sessionUsage.outputTokens.toLocaleString()}`,
 								`- Total tokens: ${sessionUsage.totalTokens.toLocaleString()}`,
-								...(compactedSummary ? ['- Context: compacted summary active'] : []),
+								...(compactedSummary ? ['- Context: compacted working memory active'] : []),
 							].join('\n'),
 						);
 						return;
@@ -278,31 +334,55 @@ export function App() {
 						abortRef.current = controller;
 						try {
 							const active = await buildActiveModel();
+							const lowEffort = buildProviderOptions(active.sdkAdapter, 'low');
 							const result = await compactConversation(history, active.model, {
 								existingSummary: compactedSummary,
+								focus: cmd.focus,
+								providerOptions: lowEffort.providerOptions,
 								signal: controller.signal,
 							});
+
+							const nextUsage: SessionUsage = result.usage
+								? {
+										inputTokens: sessionUsage.inputTokens + (result.usage.inputTokens ?? 0),
+										outputTokens:
+											sessionUsage.outputTokens + (result.usage.outputTokens ?? 0),
+										totalTokens: sessionUsage.totalTokens + (result.usage.totalTokens ?? 0),
+										turns: sessionUsage.turns,
+									}
+								: sessionUsage;
+
+							const keptNote =
+								result.keptTurns.length > 0
+									? ` (kept last ${result.keptTurns.length} turn${result.keptTurns.length === 1 ? '' : 's'} verbatim)`
+									: '';
+							const noticeTurn: ConversationTurn = {
+								id: crypto.randomUUID(),
+								userPrompt: trimmed,
+								agentResponse:
+									`Compacted ${result.compactedTurnCount} turn(s): ` +
+									`~${result.estimatedTokensBefore.toLocaleString()} → ~${result.estimatedTokensAfter.toLocaleString()} est. tokens ` +
+									`(${result.savedPercent}% saved)${keptNote}\n\n${result.summary}`,
+								usage: result.usage,
+								timestamp: new Date(),
+								isSystemNotice: true,
+							};
+
+							const nextHistory = [noticeTurn, ...result.keptTurns];
 							stdout.write('\x1b[2J\x1b[3J\x1b[H');
 							setCompactedSummary(result.summary);
-							setHistory([
-								{
-									id: crypto.randomUUID(),
-									userPrompt: trimmed,
-									agentResponse: `Compacted ${realTurns.length} turn(s) into working memory:\n\n${result.summary}`,
-									usage: result.usage,
-									timestamp: new Date(),
-									isSystemNotice: true,
-								},
-							]);
+							setHistory(nextHistory);
+							setSessionUsage(nextUsage);
 							setSessionKey((k) => k + 1);
-							if (result.usage) {
-								setSessionUsage((prev) => ({
-									inputTokens: prev.inputTokens + (result.usage?.inputTokens ?? 0),
-									outputTokens: prev.outputTokens + (result.usage?.outputTokens ?? 0),
-									totalTokens: prev.totalTokens + (result.usage?.totalTokens ?? 0),
-									turns: prev.turns,
-								}));
-							}
+
+							saveSession({
+								id: sessionId,
+								cwd,
+								createdAt: sessionCreatedAtRef.current,
+								turns: nextHistory,
+								compactedSummary: result.summary,
+								usage: nextUsage,
+							});
 						} catch (err) {
 							appendNotice(trimmed, `⚠ Compaction failed: ${formatAgentError(err)}`);
 						} finally {
@@ -374,14 +454,51 @@ export function App() {
 			const controller = new AbortController();
 			abortRef.current = controller;
 
-			const effortMapping = buildProviderOptions(active.sdkAdapter, effort);
+			let workingHistory = history;
+			let workingSummary = compactedSummary;
+			let workingUsage = sessionUsage;
 
 			try {
+				// Auto-compact older turns when approaching context budget instead of silently dropping context
+				if (shouldAutoCompact(workingHistory)) {
+					setLiveTurn([
+						{
+							type: 'notice',
+							message: 'Auto-compacting earlier turns to stay within context budget…',
+						},
+					]);
+					const lowEffort = buildProviderOptions(active.sdkAdapter, 'low');
+					const compacted = await compactConversation(workingHistory, active.model, {
+						existingSummary: workingSummary,
+						providerOptions: lowEffort.providerOptions,
+						signal: controller.signal,
+					});
+					workingSummary = compacted.summary;
+					workingHistory = compacted.keptTurns;
+					if (compacted.usage) {
+						workingUsage = {
+							inputTokens: workingUsage.inputTokens + (compacted.usage.inputTokens ?? 0),
+							outputTokens: workingUsage.outputTokens + (compacted.usage.outputTokens ?? 0),
+							totalTokens: workingUsage.totalTokens + (compacted.usage.totalTokens ?? 0),
+							turns: workingUsage.turns,
+						};
+					}
+					setCompactedSummary(workingSummary);
+					setLiveTurn([
+						{
+							type: 'notice',
+							message: `Auto-compacted ${compacted.compactedTurnCount} older turn(s) (${compacted.savedPercent}% saved).`,
+						},
+					]);
+				}
+
+				const effortMapping = buildProviderOptions(active.sdkAdapter, effort);
+
 				const output = await agent.run(
 					{
 						prompt: trimmed,
-						conversationHistory: history,
-						compactedSummary,
+						conversationHistory: workingHistory,
+						compactedSummary: workingSummary,
 					},
 					{
 						model: active.model,
@@ -402,29 +519,38 @@ export function App() {
 					},
 				);
 
-				setHistory((prev) => [
-					...prev,
-					{
-						id: crypto.randomUUID(),
-						userPrompt: trimmed,
-						agentResponse: output.response,
-						segments: output.segments,
-						usage: output.usage,
-						durationMs: output.durationMs,
-						timestamp: new Date(),
-					},
-				]);
+				const newTurn: ConversationTurn = {
+					id: crypto.randomUUID(),
+					userPrompt: trimmed,
+					agentResponse: output.response,
+					segments: output.segments,
+					usage: output.usage,
+					durationMs: output.durationMs,
+					timestamp: new Date(),
+				};
 
-				if (output.usage) {
-					setSessionUsage((prev) => ({
-						inputTokens: prev.inputTokens + (output.usage?.inputTokens ?? 0),
-						outputTokens: prev.outputTokens + (output.usage?.outputTokens ?? 0),
-						totalTokens: prev.totalTokens + (output.usage?.totalTokens ?? 0),
-						turns: prev.turns + 1,
-					}));
-				} else {
-					setSessionUsage((prev) => ({ ...prev, turns: prev.turns + 1 }));
-				}
+				const nextHistory = [...workingHistory, newTurn];
+				const nextUsage: SessionUsage = output.usage
+					? {
+							inputTokens: workingUsage.inputTokens + (output.usage.inputTokens ?? 0),
+							outputTokens: workingUsage.outputTokens + (output.usage.outputTokens ?? 0),
+							totalTokens: workingUsage.totalTokens + (output.usage.totalTokens ?? 0),
+							turns: workingUsage.turns + 1,
+						}
+					: { ...workingUsage, turns: workingUsage.turns + 1 };
+
+				setHistory(nextHistory);
+				setSessionUsage(nextUsage);
+
+				// Auto-persist session for this workspace folder
+				saveSession({
+					id: sessionId,
+					cwd,
+					createdAt: sessionCreatedAtRef.current,
+					turns: nextHistory,
+					compactedSummary: workingSummary,
+					usage: nextUsage,
+				});
 			} catch (err) {
 				appendNotice(trimmed, `⚠ ${formatAgentError(err)}`);
 			} finally {
@@ -439,6 +565,7 @@ export function App() {
 		},
 		[
 			status,
+			sessionId,
 			history,
 			compactedSummary,
 			sessionUsage,
@@ -449,6 +576,7 @@ export function App() {
 			appendNotice,
 			refreshModelSummary,
 			requestPermission,
+			startFreshSession,
 			exit,
 		],
 	);
@@ -475,6 +603,7 @@ export function App() {
 
 			{status !== 'configuring' &&
 				status !== 'selecting-model' &&
+				status !== 'selecting-session' &&
 				pendingPermission === null && (
 					<PromptInput
 						value={currentPrompt}
@@ -494,6 +623,15 @@ export function App() {
 						appendNotice('/model', msg);
 						setStatus('idle');
 					}}
+				/>
+			)}
+
+			{status === 'selecting-session' && (
+				<SessionPicker
+					cwd={cwd}
+					currentSessionId={sessionId}
+					onSelectSession={resumeSavedSession}
+					onNewSession={startFreshSession}
 				/>
 			)}
 

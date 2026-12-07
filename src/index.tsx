@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { render } from 'ink';
-import { createElement } from 'react';
 import { App } from './App.js';
 import { PACKAGE_META } from './meta.js';
 import { runSelfUpdate } from './updater/index.js';
@@ -10,6 +9,7 @@ An agentic terminal UI harness built with React + Ink.
 
 Usage:
   astra                 Launch the interactive terminal harness
+  astra --resume, -r    Pick and resume a saved session in the current folder
   astra update          Update to the latest version from npm
   astra --version, -v   Show installed version
   astra --help, -h      Show this help message`;
@@ -35,13 +35,19 @@ async function main() {
 		return;
 	}
 
+	if (first === '--resume' || first === '-r') {
+		const { waitUntilExit } = render(<App openSessionPickerOnStart />);
+		await waitUntilExit();
+		return;
+	}
+
 	if (first !== undefined) {
 		console.error(`Unknown argument: "${first}"\n\n${CLI_HELP}`);
 		process.exitCode = 1;
 		return;
 	}
 
-	const { waitUntilExit } = render(createElement(App));
+	const { waitUntilExit } = render(<App />);
 	await waitUntilExit();
 }
 

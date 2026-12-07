@@ -16,8 +16,15 @@ describe('parseSlashCommand', () => {
 		});
 		expect(parseSlashCommand('/effort')).toEqual({ kind: 'effort' });
 		expect(parseSlashCommand('/effort low')).toEqual({ kind: 'effort', level: 'low' });
+		expect(parseSlashCommand('/resume')).toEqual({ kind: 'resume' });
+		expect(parseSlashCommand('/sessions')).toEqual({ kind: 'resume' });
+		expect(parseSlashCommand('/new')).toEqual({ kind: 'new' });
 		expect(parseSlashCommand('/clear')).toEqual({ kind: 'clear' });
 		expect(parseSlashCommand('/compact')).toEqual({ kind: 'compact' });
+		expect(parseSlashCommand('/compact focus on auth')).toEqual({
+			kind: 'compact',
+			focus: 'focus on auth',
+		});
 		expect(parseSlashCommand('/usage')).toEqual({ kind: 'usage' });
 		expect(parseSlashCommand('/permissions')).toEqual({ kind: 'permissions', reset: false });
 		expect(parseSlashCommand('/permissions reset')).toEqual({ kind: 'permissions', reset: true });

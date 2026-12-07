@@ -3,8 +3,10 @@ export type SlashCommand =
 	| { kind: 'config' }
 	| { kind: 'model'; modelId?: string }
 	| { kind: 'effort'; level?: string }
+	| { kind: 'resume' }
+	| { kind: 'new' }
 	| { kind: 'clear' }
-	| { kind: 'compact' }
+	| { kind: 'compact'; focus?: string }
 	| { kind: 'usage' }
 	| { kind: 'permissions'; reset: boolean }
 	| { kind: 'update' }
@@ -29,10 +31,16 @@ export function parseSlashCommand(input: string): SlashCommand | null {
 			return rest !== '' ? { kind: 'model', modelId: rest } : { kind: 'model' };
 		case '/effort':
 			return rest !== '' ? { kind: 'effort', level: rest.toLowerCase() } : { kind: 'effort' };
+		case '/resume':
+		case '/sessions':
+		case '/history':
+			return { kind: 'resume' };
+		case '/new':
+			return { kind: 'new' };
 		case '/clear':
 			return { kind: 'clear' };
 		case '/compact':
-			return { kind: 'compact' };
+			return rest !== '' ? { kind: 'compact', focus: rest } : { kind: 'compact' };
 		case '/usage':
 		case '/cost':
 			return { kind: 'usage' };
@@ -53,16 +61,18 @@ export const HELP_TEXT = [
 	'  /config              Configure provider, model, and API key',
 	'  /model [model-id]    Switch model or add a custom model ID immediately',
 	'  /effort [level]      Set reasoning effort: auto | low | medium | high (where supported)',
+	'  /resume              Resume a saved session in this folder (alias: /sessions)',
+	'  /new                 Start a fresh session (keeps prior session saved)',
+	'  /compact [focus]     Compact older turns into structured working memory',
 	'  /usage               Show session token usage and turn count',
-	'  /compact             Summarize earlier turns to free context budget',
 	'  /permissions [reset] View or clear session-approved tools',
 	'  /update              Check npm for a newer version of Astra',
-	'  /clear               Clear conversation history',
+	'  /clear               Clear screen and start a fresh session',
 	'  /help                Show this help message',
 	'  /exit                Exit Astra',
 	'',
 	'Shortcuts:',
 	'  Esc                  Cancel active generation or close dialog',
-	'  Up / Down            Cycle through previous prompts',
+	'  Up / Down            Cycle through saved prompt history',
 	'  Ctrl+C               Exit Astra',
 ].join('\n');

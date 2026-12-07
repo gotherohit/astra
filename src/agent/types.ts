@@ -3,7 +3,12 @@
 
 import type { LanguageModelUsage } from 'ai';
 
-export type AppStatus = 'idle' | 'running' | 'configuring' | 'selecting-model';
+export type AppStatus =
+	| 'idle'
+	| 'running'
+	| 'configuring'
+	| 'selecting-model'
+	| 'selecting-session';
 
 export type AgentEvent =
 	| { type: 'tool-call'; toolName: string; input: unknown; summary?: string }
