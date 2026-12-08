@@ -2,7 +2,7 @@
 import { render } from 'ink';
 import { App } from './App.js';
 import { PACKAGE_META } from './meta.js';
-import { runSelfUpdate } from './updater/index.js';
+import { runSelfUninstall, runSelfUpdate } from './updater/index.js';
 import { runHeadless } from './cli/headless.js';
 
 const CLI_HELP = `${PACKAGE_META.name} v${PACKAGE_META.version}
@@ -14,6 +14,7 @@ Usage:
   astra -p "<prompt>" --yes   One-shot mode with non-destructive tool approval
   astra --resume, -r          Pick and resume a saved session in the current folder
   astra update                Update to the latest version from npm
+  astra uninstall [--purge]   Uninstall Astra (add --purge to also delete ~/.astra/)
   astra --version, -v         Show installed version
   astra --help, -h            Show this help message`;
 
@@ -34,6 +35,15 @@ async function main() {
 	if (first === 'update') {
 		const force = args.includes('--force') || args.includes('-f');
 		const exitCode = await runSelfUpdate({ force });
+		process.exitCode = exitCode;
+		return;
+	}
+
+	if (first === 'uninstall') {
+		const purge = args.includes('--purge') || args.includes('--all');
+		const yes = args.includes('--yes') || args.includes('-y');
+		const force = args.includes('--force') || args.includes('-f');
+		const exitCode = await runSelfUninstall({ purge, yes, force });
 		process.exitCode = exitCode;
 		return;
 	}

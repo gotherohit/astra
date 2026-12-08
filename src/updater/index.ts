@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { spawn } from 'node:child_process';
 import { PACKAGE_META } from '../meta.js';
 
@@ -185,6 +186,51 @@ export function getInstallCommand(
 	}
 }
 
+export function getUninstallCommand(
+	pm: PackageManager,
+	packageName: string,
+): {
+	bin: string;
+	args: string[];
+	display: string;
+} {
+	switch (pm) {
+		case 'pnpm':
+			return { bin: 'pnpm', args: ['remove', '-g', packageName], display: `pnpm remove -g ${packageName}` };
+		case 'bun':
+			return { bin: 'bun', args: ['remove', '-g', packageName], display: `bun remove -g ${packageName}` };
+		case 'npm':
+			return { bin: 'npm', args: ['uninstall', '-g', packageName], display: `npm uninstall -g ${packageName}` };
+	}
+}
+
+/**
+ * Safely deletes Astra's local data directory (`~/.astra`).
+ * Refuses any directory whose basename is not `.astra` as a safety guard.
+ */
+export function purgeAstraDataDir(dataDir: string = join(homedir(), '.astra')): boolean {
+	if (basename(dataDir) !== '.astra') {
+		throw new Error(`Refusing to remove "${dataDir}" — expected a ".astra" directory.`);
+	}
+	if (!existsSync(dataDir)) {
+		return false;
+	}
+	rmSync(dataDir, { recursive: true, force: true });
+	return true;
+}
+
+async function askYesNo(question: string): Promise<boolean> {
+	if (!process.stdin.isTTY) return false;
+	const rl = createInterface({ input: process.stdin, output: process.stdout });
+	try {
+		const answer = await rl.question(question);
+		const trimmed = answer.trim().toLowerCase();
+		return trimmed === 'y' || trimmed === 'yes';
+	} finally {
+		rl.close();
+	}
+}
+
 /**
  * CLI self-updater invoked via `astra update [--force]`.
  * Returns process exit code.
@@ -233,6 +279,84 @@ export async function runSelfUpdate(options: { force?: boolean } = {}): Promise<
 		child.on('close', (code) => {
 			if (code === 0) {
 				console.log(`\n✓ Updated ${packageName} to v${check.latestVersion}.`);
+			}
+			resolve(code ?? 1);
+		});
+	});
+}
+
+/**
+ * CLI self-uninstaller invoked via `astra uninstall [--purge] [--yes] [--force]`.
+ * Detects the active package manager (npm, pnpm, or bun), uninstalls the global package,
+ * and optionally removes `~/.astra/` local data.
+ */
+export async function runSelfUninstall(
+	options: { purge?: boolean; yes?: boolean; force?: boolean } = {},
+): Promise<number> {
+	const packageName = PACKAGE_META.name;
+	const currentVersion = PACKAGE_META.version;
+	const dataDir = join(homedir(), '.astra');
+
+	if (isLocalDevCheckout() && !options.force) {
+		console.log(
+			`Running from a local git checkout (${packageName} v${currentVersion}).\n` +
+				`Remove global link with: npm unlink -g ${packageName}\n` +
+				`(Or run "astra uninstall --force" to run the global package manager uninstall.)`,
+		);
+		return 0;
+	}
+
+	const pm = detectPackageManager();
+	const cmd = getUninstallCommand(pm, packageName);
+	const hasDataDir = existsSync(dataDir);
+
+	if (!options.yes) {
+		const proceed = await askYesNo(
+			`Uninstall ${packageName} v${currentVersion} using "${cmd.display}"? (y/N) `,
+		);
+		if (!proceed) {
+			console.log('Uninstall cancelled.');
+			return 0;
+		}
+	}
+
+	let shouldPurge = Boolean(options.purge);
+	if (!shouldPurge && hasDataDir && !options.yes) {
+		shouldPurge = await askYesNo(
+			`Also delete local data in ${dataDir} (config, credentials, sessions, skills)? (y/N) `,
+		);
+	}
+
+	if (shouldPurge && hasDataDir) {
+		try {
+			purgeAstraDataDir(dataDir);
+			console.log(`✓ Removed local data directory: ${dataDir}`);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			console.error(`Warning: Could not remove ${dataDir}: ${msg}`);
+		}
+	}
+
+	console.log(`Running: ${cmd.display}\n`);
+
+	return new Promise<number>((resolve) => {
+		const child =
+			process.platform === 'win32'
+				? spawn(cmd.display, { stdio: 'inherit', shell: true })
+				: spawn(cmd.bin, cmd.args, { stdio: 'inherit' });
+		child.on('error', (err) => {
+			console.error(`Failed to run "${cmd.display}": ${err.message}`);
+			resolve(1);
+		});
+		child.on('close', (code) => {
+			if (code === 0) {
+				console.log(`\n✓ Uninstalled ${packageName}.`);
+				if (!shouldPurge && hasDataDir) {
+					console.log(
+						`Local config and sessions were kept at ${dataDir}.\n` +
+							`Delete that folder manually if you want a full clean wipe.`,
+					);
+				}
 			}
 			resolve(code ?? 1);
 		});

@@ -65,6 +65,21 @@ npx @gotherohit/astra
 astra update
 ```
 
+### Uninstalling
+
+Remove Astra either with its built-in uninstaller or directly via your package manager:
+
+```bash
+# Built-in uninstaller (auto-detects npm / pnpm / bun, asks before deleting ~/.astra/)
+astra uninstall
+astra uninstall --purge --yes   # non-interactive removal including ~/.astra/
+
+# Or directly via npm
+npm uninstall -g @gotherohit/astra
+```
+
+Local config, credentials, MCP settings, skills, and sessions live strictly under `~/.astra/` (nothing is written to system registries or background services). Delete `~/.astra/` manually if you uninstalled via `npm uninstall` and want a complete wipe.
+
 ### Install Directly from GitHub (before npm publish)
 
 ```bash
@@ -99,6 +114,7 @@ astra -p "<prompt>"         # One-shot / headless CLI mode (supports piped stdin
 astra -p "<prompt>" --yes   # One-shot mode allowing non-destructive tools
 astra --resume, -r          # Pick and resume a saved session in the current folder
 astra update                # Update @gotherohit/astra to the latest version
+astra uninstall [--purge]   # Uninstall Astra (add --purge to also delete ~/.astra/)
 astra --version             # Show installed version
 astra --help                # Show CLI help
 ```

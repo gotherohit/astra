@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, afterEach } from 'vitest';
-import { rmSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -7,6 +7,8 @@ import {
 	checkForUpdate,
 	detectPackageManager,
 	getInstallCommand,
+	getUninstallCommand,
+	purgeAstraDataDir,
 } from './index.js';
 
 const TEST_CACHE = join(tmpdir(), 'astra-test-update-check.json');
@@ -92,5 +94,28 @@ describe('updater', () => {
 		expect(getInstallCommand('pnpm', '@gotherohit/astra', '0.4.0').display).toBe(
 			'pnpm add -g @gotherohit/astra@0.4.0',
 		);
+		expect(getUninstallCommand('npm', '@gotherohit/astra').display).toBe(
+			'npm uninstall -g @gotherohit/astra',
+		);
+		expect(getUninstallCommand('pnpm', '@gotherohit/astra').display).toBe(
+			'pnpm remove -g @gotherohit/astra',
+		);
+		expect(getUninstallCommand('bun', '@gotherohit/astra').display).toBe(
+			'bun remove -g @gotherohit/astra',
+		);
+	});
+
+	test('purgeAstraDataDir removes a .astra folder and refuses any non-.astra path', () => {
+		const sandbox = join(tmpdir(), `astra-purge-test-${process.pid}`);
+		const fakeAstraDir = join(sandbox, '.astra');
+		mkdirSync(fakeAstraDir, { recursive: true });
+		writeFileSync(join(fakeAstraDir, 'config.json'), '{}', 'utf-8');
+
+		expect(purgeAstraDataDir(fakeAstraDir)).toBe(true);
+		expect(existsSync(fakeAstraDir)).toBe(false);
+		expect(purgeAstraDataDir(fakeAstraDir)).toBe(false);
+
+		expect(() => purgeAstraDataDir(sandbox)).toThrow(/Refusing to remove/);
+		rmSync(sandbox, { recursive: true, force: true });
 	});
 });
