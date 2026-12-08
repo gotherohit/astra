@@ -512,7 +512,11 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 						}
 						setStatus('running');
 						setRunStartedAt(Date.now());
-						setActivity({ phase: 'connecting', step: 1 });
+						setActivity({
+							phase: 'connecting',
+							step: 1,
+							detail: 'Compacting conversation into working memory…',
+						});
 						const controller = new AbortController();
 						abortRef.current = controller;
 						try {

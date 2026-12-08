@@ -102,6 +102,24 @@ describe('storage: promptHistory & per-folder sessions', () => {
 		expect(loaded?.turns[0]?.segments).toHaveLength(3);
 		expect(loaded?.turns[0]?.timestamp).toBeInstanceOf(Date);
 
+		// Re-saving after compacting all turns keeps original title & compactedSummary
+		expect(
+			saveSession(
+				{
+					id: 'sess-1',
+					cwd: folderA,
+					turns: [],
+					compactedSummary: '## Goal\nMario demo compacted',
+					usage: { inputTokens: 120, outputTokens: 60, totalTokens: 180, turns: 1 },
+				},
+				sessionsRoot,
+			),
+		).toBe(true);
+		const afterCompact = loadSession(folderA, 'sess-1', sessionsRoot);
+		expect(afterCompact?.title).toBe('Build a Mario game demo');
+		expect(afterCompact?.compactedSummary).toBe('## Goal\nMario demo compacted');
+		expect(afterCompact?.turns).toEqual([]);
+
 		expect(deleteSession(folderA, 'sess-1', sessionsRoot)).toBe(true);
 		expect(listSessions(folderA, sessionsRoot)).toHaveLength(0);
 	});

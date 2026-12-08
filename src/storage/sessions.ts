@@ -144,11 +144,35 @@ export function saveSession(
 	const tmpPath = `${filePath}.tmp`;
 	const nowIso = new Date().toISOString();
 
+	let derivedTitle = deriveSessionTitle(session.turns);
+	if (derivedTitle === 'Untitled session' && existsSync(filePath)) {
+		try {
+			const prev = JSON.parse(readFileSync(filePath, 'utf-8')) as { title?: unknown };
+			if (typeof prev.title === 'string' && prev.title.trim() !== '') {
+				derivedTitle = prev.title;
+			}
+		} catch {
+			// Fallback to summary heading below
+		}
+	}
+	if (derivedTitle === 'Untitled session' && session.compactedSummary) {
+		const firstLine = session.compactedSummary
+			.split('\n')
+			.map((l) => l.replace(/^#+\s*|^-\s*/, '').trim())
+			.find((l) => l !== '' && !/^Goal\s*&\s*Constraints$/i.test(l));
+		if (firstLine) {
+			derivedTitle =
+				firstLine.length > MAX_TITLE_CHARS
+					? `${firstLine.slice(0, MAX_TITLE_CHARS - 1)}…`
+					: firstLine;
+		}
+	}
+
 	const record = {
 		version: 1 as const,
 		id: session.id,
 		cwd: resolve(session.cwd),
-		title: deriveSessionTitle(session.turns),
+		title: derivedTitle,
 		createdAt: (session.createdAt ?? new Date()).toISOString(),
 		updatedAt: nowIso,
 		...(session.compactedSummary ? { compactedSummary: session.compactedSummary } : {}),

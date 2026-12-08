@@ -18,6 +18,7 @@ function describeActivity(activity: AgentActivity | null): string {
 	if (activity === null) return 'Thinking…';
 	switch (activity.phase) {
 		case 'connecting':
+			if (activity.detail) return activity.detail;
 			return activity.step > 1
 				? `Continuing agent loop (step ${activity.step})…`
 				: 'Contacting model…';

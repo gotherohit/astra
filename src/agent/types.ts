@@ -17,7 +17,7 @@ export type AgentEvent =
 	| { type: 'notice'; message: string };
 
 export type AgentActivity =
-	| { phase: 'connecting'; step: number }
+	| { phase: 'connecting'; step: number; detail?: string }
 	| { phase: 'reasoning'; chars: number; preview?: string }
 	| { phase: 'preparing-tool'; toolName: string; chars: number }
 	| { phase: 'streaming'; chars: number }

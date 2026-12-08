@@ -450,11 +450,15 @@ function renderSnapshot(snap) {
   } else {
     sList.innerHTML = sessions.map((s) => {
       const active = s.id === snap.session.id ? ' active' : '';
+      const compactPill = s.hasSummary ? '<span class="session-compact-pill">compacted</span>' : '';
+      const turnLabel = s.turnCount === 0 && s.hasSummary
+        ? 'compacted'
+        : `${s.turnCount} turn${s.turnCount === 1 ? '' : 's'}`;
       return (
         `<div class="session-item${active}" data-sid="${esc(s.id)}">` +
           `<div class="session-info">` +
             `<div class="session-title">${esc(s.title)}</div>` +
-            `<div class="session-meta">${s.turnCount} turn${s.turnCount === 1 ? '' : 's'} · ${formatRelTime(s.updatedAt)}</div>` +
+            `<div class="session-meta">${turnLabel} · ${formatRelTime(s.updatedAt)}${s.turnCount > 0 ? compactPill : ''}</div>` +
           `</div>` +
           `<button type="button" class="session-del" data-del-sid="${esc(s.id)}" title="Delete session" aria-label="Delete session">` +
             `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>` +
@@ -462,6 +466,18 @@ function renderSnapshot(snap) {
         `</div>`
       );
     }).join('');
+  }
+
+  // Persistent Compacted Working Memory card
+  const summaryText = snap.session?.compactedSummary || '';
+  const memCard = $('compactMemoryCard');
+  if (summaryText.trim() !== '') {
+    $('compactMemoryBody').innerHTML = renderMarkdown(summaryText);
+    memCard.classList.remove('hidden');
+  } else {
+    $('compactMemoryBody').innerHTML = '';
+    $('compactMemoryMeta').textContent = 'Carried forward into future turns';
+    memCard.classList.add('hidden');
   }
 
   // Checkpoint map by turnId for per-turn "Restore before this turn"
@@ -472,7 +488,8 @@ function renderSnapshot(snap) {
 
   // Turns
   const turns = snap.session?.turns || [];
-  $('welcomeView').classList.toggle('hidden', turns.length > 0 || snap.isRunning);
+  const hasRealTurns = turns.some((t) => !t.isSystemNotice);
+  $('welcomeView').classList.toggle('hidden', turns.length > 0 || summaryText.trim() !== '' || Boolean(snap.isRunning));
   $('turnsList').innerHTML = turns.map((t, idx) => {
     const metaParts = [];
     if (t.usage?.totalTokens) metaParts.push(`${t.usage.totalTokens.toLocaleString()} tok`);
@@ -509,6 +526,9 @@ function renderSnapshot(snap) {
   }).join('');
 
   setRunningUI(Boolean(snap.isRunning));
+  if (!snap.isRunning) {
+    $('compactBtn').disabled = !hasRealTurns;
+  }
 
   if (snap.pendingPermission) {
     showPermissionBanner(snap.pendingPermission);
@@ -519,13 +539,16 @@ function renderSnapshot(snap) {
   scrollToBottom();
 }
 
-function setRunningUI(running) {
+function setRunningUI(running, isCompacting = false) {
   $('sendBtn').classList.toggle('hidden', running);
   $('stopBtn').classList.toggle('hidden', !running);
   $('promptInput').disabled = running;
   $('compactBtn').disabled = running;
+  $('compactBtnLabel').textContent = isCompacting ? 'Compacting…' : 'Compact';
   $('newSessionBtn').disabled = running;
-  $('composerHint').textContent = running ? 'Press Esc to stop generation' : 'Enter to send · Shift+Enter newline';
+  $('composerHint').textContent = running
+    ? (isCompacting ? 'Compacting conversation… Press Esc to cancel' : 'Press Esc to stop generation')
+    : 'Enter to send · Shift+Enter newline';
   updateSendEnabled();
 
   if (running) {
@@ -534,12 +557,14 @@ function setRunningUI(running) {
     state.timerInterval = setInterval(() => {
       const secs = Math.floor((Date.now() - state.runStartedAt) / 1000);
       $('activityTimer').textContent = `${secs}s`;
+      $('compactLiveTimer').textContent = `${secs}s`;
     }, 500);
   } else {
     state.runStartedAt = 0;
     clearInterval(state.timerInterval);
     state.timerInterval = null;
     $('liveTurn').classList.add('hidden');
+    $('compactLiveBanner').classList.add('hidden');
   }
 }
 
@@ -616,9 +641,38 @@ function connectEvents() {
     scrollToBottom();
   });
 
+  es.addEventListener('compact-start', (e) => {
+    const data = JSON.parse(e.data);
+    state.runStartedAt = Date.now();
+    $('welcomeView').classList.add('hidden');
+    const n = data.turnCount || 0;
+    $('compactLiveTitle').textContent = n > 0
+      ? `Compacting ${n} turn${n === 1 ? '' : 's'} into working memory…`
+      : 'Compacting conversation into working memory…';
+    $('compactLiveTimer').textContent = '0s';
+    $('compactLiveBanner').classList.remove('hidden');
+    setRunningUI(true, true);
+    scrollToBottom();
+  });
+
+  es.addEventListener('compact-complete', (e) => {
+    const data = JSON.parse(e.data);
+    $('compactLiveBanner').classList.add('hidden');
+    const keptNote = data.keptCount > 0 ? ` · kept last ${data.keptCount} verbatim` : '';
+    $('compactMemoryMeta').textContent =
+      `Compacted ${data.compactedCount} turn${data.compactedCount === 1 ? '' : 's'} · ~${(data.tokensBefore || 0).toLocaleString()} → ~${(data.tokensAfter || 0).toLocaleString()} tok (${data.savedPercent || 0}% saved)${keptNote}`;
+    $('compactMemoryCard').open = true;
+    scrollToBottom();
+  });
+
   es.addEventListener('activity', (e) => {
     const label = describeActivity(JSON.parse(e.data));
-    if (label) $('activityText').textContent = label;
+    if (label) {
+      $('activityText').textContent = label;
+      if (!$('compactLiveBanner').classList.contains('hidden')) {
+        $('compactLiveTitle').textContent = label;
+      }
+    }
   });
 
   es.addEventListener('permission-request', (e) => showPermissionBanner(JSON.parse(e.data)));
@@ -1137,14 +1191,18 @@ async function handleRestoreBeforeTurn(checkpointId) {
 }
 
 async function handleCompact(focus = '') {
+  if (state.snapshot?.isRunning) return;
   try {
-    showToast('Compacting conversation…');
     const res = await api('/api/compact', {
       method: 'POST',
       body: JSON.stringify({ focus }),
     });
-    showToast(`Compacted ${res.compactedCount} turns (~${res.tokensBefore} → ~${res.tokensAfter} tok)`);
+    showToast(
+      `Compacted ${res.compactedCount} turn${res.compactedCount === 1 ? '' : 's'} (~${res.tokensBefore.toLocaleString()} → ~${res.tokensAfter.toLocaleString()} tok, ${res.savedPercent}% saved)`
+    );
   } catch (err) {
+    $('compactLiveBanner').classList.add('hidden');
+    setRunningUI(false);
     showToast(err.message);
   }
 }

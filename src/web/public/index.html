@@ -143,7 +143,7 @@
           </button>
           <button type="button" class="tool-btn" id="compactBtn" title="Compact older turns into structured working memory">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-            <span>Compact</span>
+            <span id="compactBtnLabel">Compact</span>
           </button>
           <span class="tok-chip" id="tokensLabel" title="Session token usage">0 tok</span>
         </div>
@@ -186,7 +186,29 @@
             </div>
           </div>
 
+          <!-- Persistent Compacted Working Memory Card -->
+          <details class="compact-memory hidden" id="compactMemoryCard" open>
+            <summary class="compact-memory-head">
+              <span class="compact-memory-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                <span>Compacted Working Memory</span>
+              </span>
+              <span class="compact-memory-meta" id="compactMemoryMeta">Carried forward into future turns</span>
+            </summary>
+            <div class="compact-memory-body markdown" id="compactMemoryBody"></div>
+          </details>
+
           <div class="turns-list" id="turnsList"></div>
+
+          <!-- Live compacting progress banner -->
+          <div class="compact-live hidden" id="compactLiveBanner">
+            <span class="activity-spinner"></span>
+            <div class="compact-live-info">
+              <b id="compactLiveTitle">Compacting conversation into working memory…</b>
+              <span>Summarizing earlier turns &amp; tool traces to save tokens · Press Esc or Stop to cancel</span>
+            </div>
+            <span class="activity-timer" id="compactLiveTimer">0s</span>
+          </div>
 
           <!-- Live streaming turn -->
           <div class="turn assistant-live hidden" id="liveTurn">

@@ -304,7 +304,7 @@ export async function startAstraWebServer(
 	});
 
 	const persistCurrentSession = () => {
-		if (!history.some((t) => !t.isSystemNotice)) return;
+		if (!compactedSummary && !history.some((t) => !t.isSystemNotice)) return;
 		saveSession({
 			id: sessionId,
 			cwd,
@@ -933,8 +933,18 @@ export async function startAstraWebServer(
 					}
 					const body = await readJsonBody(req);
 					const focus = typeof body['focus'] === 'string' ? body['focus'].trim() : undefined;
+					const controller = new AbortController();
+					activeAbort = controller;
 					isRunning = true;
-					emit('activity', { phase: 'connecting', step: 1, detail: 'Compacting conversation…' });
+					emit('compact-start', {
+						turnCount: realTurns.length,
+						focus: focus || null,
+					});
+					emit('activity', {
+						phase: 'connecting',
+						step: 1,
+						detail: `Compacting ${realTurns.length} turn${realTurns.length === 1 ? '' : 's'} into working memory…`,
+					});
 					try {
 						const active = await buildActiveModel();
 						const lowEffort = buildProviderOptions(active.sdkAdapter, 'low');
@@ -942,6 +952,7 @@ export async function startAstraWebServer(
 							existingSummary: compactedSummary,
 							focus: focus || undefined,
 							providerOptions: lowEffort.providerOptions,
+							signal: controller.signal,
 						});
 						compactedSummary = result.summary;
 						history = result.keptTurns;
@@ -954,19 +965,34 @@ export async function startAstraWebServer(
 							};
 						}
 						persistCurrentSession();
+						isRunning = false;
+						activeAbort = null;
+						emit('activity', { phase: 'idle' });
 						emit('state', buildSnapshot());
+						emit('compact-complete', {
+							compactedCount: result.compactedTurnCount,
+							keptCount: result.keptTurns.length,
+							tokensBefore: result.estimatedTokensBefore,
+							tokensAfter: result.estimatedTokensAfter,
+							savedPercent: result.savedPercent,
+						});
 						sendJson(res, 200, {
 							ok: true,
 							compactedCount: result.compactedTurnCount,
 							keptCount: result.keptTurns.length,
 							tokensBefore: result.estimatedTokensBefore,
 							tokensAfter: result.estimatedTokensAfter,
+							savedPercent: result.savedPercent,
 						});
 					} catch (err) {
-						sendJson(res, 500, { error: formatAgentError(err) });
-					} finally {
 						isRunning = false;
+						activeAbort = null;
 						emit('activity', { phase: 'idle' });
+						emit('state', buildSnapshot());
+						const aborted = controller.signal.aborted;
+						sendJson(res, aborted ? 499 : 500, {
+							error: aborted ? 'Compaction cancelled.' : formatAgentError(err),
+						});
 					}
 					return;
 				}
