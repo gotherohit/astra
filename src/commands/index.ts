@@ -13,6 +13,7 @@ export type SlashCommand =
 	| { kind: 'compact'; focus?: string }
 	| { kind: 'undo' }
 	| { kind: 'diff' }
+	| { kind: 'steps' }
 	| { kind: 'status' }
 	| { kind: 'usage' }
 	| { kind: 'permissions'; reset: boolean }
@@ -87,6 +88,12 @@ export const COMMAND_CATALOG: readonly SlashSuggestion[] = [
 		command: '/diff',
 		usage: '/diff',
 		description: 'Show git status and uncommitted diff summary',
+		kind: 'command',
+	},
+	{
+		command: '/steps',
+		usage: '/steps',
+		description: 'Expand full intermediate tool steps from the last turn',
 		kind: 'command',
 	},
 	{
@@ -222,6 +229,9 @@ export function parseSlashCommand(input: string): SlashCommand | null {
 			return { kind: 'undo' };
 		case '/diff':
 			return { kind: 'diff' };
+		case '/steps':
+		case '/trace':
+			return { kind: 'steps' };
 		case '/status':
 			return { kind: 'status' };
 		case '/usage':

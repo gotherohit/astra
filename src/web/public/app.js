@@ -84,102 +84,298 @@ async function api(path, options = {}) {
   return data;
 }
 
-// Safe Markdown renderer (HTML-escaped before formatting; supports code blocks, GFM tables, quotes, lists)
+// Lightweight, zero-dependency syntax highlighter (operates on plain text, escapes safely)
+function highlightCode(code, lang) {
+  const l = String(lang || '').toLowerCase();
+  if (!code) return '';
+  if (l === 'diff' || l === 'patch') {
+    return code.split('\n').map((line) => {
+      if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ')) return `<span class="tok-meta">${esc(line)}</span>`;
+      if (line.startsWith('@@')) return `<span class="tok-kw">${esc(line)}</span>`;
+      if (line.startsWith('+')) return `<span class="tok-add">${esc(line)}</span>`;
+      if (line.startsWith('-')) return `<span class="tok-del">${esc(line)}</span>`;
+      return esc(line);
+    }).join('\n');
+  }
+
+  const isJson = l === 'json' || l === 'jsonc' || l === 'jsonl';
+  const isPy = l === 'py' || l === 'python';
+  const isShell = l === 'sh' || l === 'bash' || l === 'zsh' || l === 'shell' || l === 'powershell' || l === 'ps1';
+  const isSql = l === 'sql';
+  const isYaml = l === 'yaml' || l === 'yml' || l === 'toml';
+  const isMarkup = l === 'html' || l === 'xml' || l === 'svg';
+  const isCode =
+    isJson || isPy || isShell || isSql || isYaml || isMarkup ||
+    ['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'javascript', 'typescript', 'java', 'go', 'rs', 'rust', 'c', 'cpp', 'cs', 'css', 'scss'].includes(l);
+
+  if (!isCode) return esc(code);
+
+  const kwSets = {
+    py: /\b(def|class|return|import|from|as|if|elif|else|for|while|in|not|and|or|try|except|finally|with|yield|lambda|async|await|pass|break|continue|raise|True|False|None)\b/,
+    shell: /\b(if|then|else|elif|fi|for|do|done|while|case|esac|function|export|local|return|exit|echo|cd|npm|npx|git|node|python|pip|astra)\b/,
+    sql: /\b(SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|OUTER|ON|GROUP|BY|ORDER|LIMIT|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|ALTER|DROP|AS|AND|OR|NOT|NULL|IN|IS|CASE|WHEN|THEN|ELSE|END|DISTINCT|COUNT|SUM|AVG)\b/i,
+    default: /\b(const|let|var|function|return|import|export|from|default|class|extends|implements|interface|type|enum|if|else|for|while|do|switch|case|break|continue|try|catch|finally|throw|new|async|await|typeof|instanceof|void|true|false|null|undefined|this|super|public|private|readonly|struct|fn|impl|pub|match|package|func|defer|go)\b/,
+  };
+
+  const kwRe = isPy ? kwSets.py : isShell ? kwSets.shell : isSql ? kwSets.sql : kwSets.default;
+  const tokenRe = isMarkup
+    ? /(<!--[\s\S]*?-->|<\/?[A-Za-z][A-Za-z0-9:-]*|\/?>|[a-zA-Z_:][a-zA-Z0-9_.:-]*(?==)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g
+    : isJson
+      ? /("(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|\b(?:true|false|null)\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)/g
+      : isYaml
+        ? /(#[^\n]*|^[ \t]*[A-Za-z0-9_.-]+(?=:)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:true|false|null)\b|\b\d+(?:\.\d+)?\b)/gm
+        : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|--[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b(?=\s*\()|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = tokenRe.exec(code)) !== null) {
+    if (m.index > last) out += esc(code.slice(last, m.index));
+    const tok = m[0];
+    let cls = '';
+    if (isMarkup) {
+      if (tok.startsWith('<!--')) cls = 'tok-cm';
+      else if (tok.startsWith('<') || tok === '>' || tok === '/>') cls = 'tok-kw';
+      else if (tok.startsWith('"') || tok.startsWith("'")) cls = 'tok-str';
+      else cls = 'tok-fn';
+    } else if (isJson) {
+      if (tok.startsWith('"')) {
+        const nextChar = code.slice(tokenRe.lastIndex).trimStart()[0];
+        cls = nextChar === ':' ? 'tok-fn' : 'tok-str';
+      } else if (/^(true|false|null)$/.test(tok)) cls = 'tok-kw';
+      else cls = 'tok-num';
+    } else if (isYaml) {
+      if (tok.startsWith('#')) cls = 'tok-cm';
+      else if (tok.startsWith('"') || tok.startsWith("'")) cls = 'tok-str';
+      else if (/^(true|false|null)$/.test(tok)) cls = 'tok-kw';
+      else if (/^\d/.test(tok)) cls = 'tok-num';
+      else cls = 'tok-fn';
+    } else {
+      if (tok.startsWith('//') || tok.startsWith('/*') || (tok.startsWith('#') && (isPy || isShell)) || (tok.startsWith('--') && isSql)) {
+        cls = 'tok-cm';
+      } else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith('`')) {
+        cls = 'tok-str';
+      } else if (/^\d/.test(tok)) {
+        cls = 'tok-num';
+      } else if (kwRe.test(tok)) {
+        cls = 'tok-kw';
+      } else if (code[tokenRe.lastIndex] === '(') {
+        cls = 'tok-fn';
+      }
+    }
+    out += cls ? `<span class="${cls}">${esc(tok)}</span>` : esc(tok);
+    last = tokenRe.lastIndex;
+  }
+  if (last < code.length) out += esc(code.slice(last));
+  return out;
+}
+
+// Studio-grade safe Markdown renderer (HTML-escaped before formatting; supports streaming fences,
+// syntax-highlighted code blocks, scrollable GFM tables, callouts, blockquotes, checklists, nested lists, H1-H5)
 function renderMarkdown(raw) {
   if (!raw) return '';
   const blocks = [];
-  const withPlaceholders = String(raw).replace(/```([a-zA-Z0-9_.-]*)\n([\s\S]*?)```/g, (_m, lang, code) => {
+  const normalized = String(raw).replace(/\r\n/g, '\n');
+
+  // Extract complete fenced blocks and gracefully handle an in-progress unclosed streaming fence
+  let withPlaceholders = normalized.replace(/```([a-zA-Z0-9_+#.-]*)[ \t]*\n([\s\S]*?)```/g, (_m, lang, code) => {
     const idx = blocks.length;
-    blocks.push({ lang: lang || 'text', code: code.replace(/\n$/, '') });
-    return `\u0000CODEBLOCK_${idx}\u0000`;
+    blocks.push({ lang: lang || 'text', code: code.replace(/\n$/, ''), streaming: false });
+    return `\n\u0000CODEBLOCK_${idx}\u0000\n`;
   });
 
-  const lines = withPlaceholders.split(/\r?\n/);
-  const out = [];
-  let inList = null;
-
-  const closeList = () => {
-    if (inList) {
-      out.push(`</${inList}>`);
-      inList = null;
+  const openFenceIdx = withPlaceholders.search(/(?:^|\n)```([a-zA-Z0-9_+#.-]*)[ \t]*\n/);
+  if (openFenceIdx !== -1) {
+    const head = withPlaceholders.slice(0, openFenceIdx);
+    const tail = withPlaceholders.slice(openFenceIdx).replace(/^\n/, '');
+    const m = /^```([a-zA-Z0-9_+#.-]*)[ \t]*\n([\s\S]*)$/.exec(tail);
+    if (m) {
+      const idx = blocks.length;
+      blocks.push({ lang: m[1] || 'text', code: m[2] || '', streaming: true });
+      withPlaceholders = `${head}\n\u0000CODEBLOCK_${idx}\u0000\n`;
     }
+  }
+
+  const renderCodeBlock = (b) => {
+    const langLabel = b.lang || 'text';
+    const highlighted = highlightCode(b.code, langLabel);
+    return (
+      `<div class="code-block">` +
+        `<div class="code-head">` +
+          `<span class="code-lang">${esc(langLabel)}${b.streaming ? ' · streaming…' : ''}</span>` +
+          `<button type="button" class="copy-code-btn">Copy</button>` +
+        `</div>` +
+        `<pre><code>${highlighted}</code></pre>` +
+      `</div>`
+    );
   };
 
+  // Inline formatter that protects inline `code` spans before applying bold/italic/strike/links
   const inline = (line) => {
-    let s = esc(line);
-    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-    return s;
+    const codeSpans = [];
+    const masked = String(line).replace(/`([^`\n]+)`/g, (_m, inner) => {
+      const idx = codeSpans.length;
+      codeSpans.push(`<code>${esc(inner)}</code>`);
+      return `\u0001ICODE_${idx}\u0001`;
+    });
+    let s = esc(masked);
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+    s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+    s = s.replace(/(^|[\s(>])\*([^*\n]+)\*(?=$|[\s.,;:!?)]|$)/g, '$1<em>$2</em>');
+    return s.replace(/\u0001ICODE_(\d+)\u0001/g, (_m, n) => codeSpans[Number(n)] || '');
+  };
+
+  const lines = withPlaceholders.split('\n');
+  const out = [];
+  const listStack = []; // [{ tag: 'ul'|'ol', indent: number }]
+  let paraBuf = [];
+
+  const flushPara = () => {
+    if (paraBuf.length === 0) return;
+    out.push(`<p>${paraBuf.map(inline).join('<br />')}</p>`);
+    paraBuf = [];
+  };
+
+  const closeListsTo = (targetIndent) => {
+    while (listStack.length > 0 && listStack[listStack.length - 1].indent > targetIndent) {
+      out.push(`</${listStack.pop().tag}>`);
+    }
+  };
+  const closeAllLists = () => {
+    while (listStack.length > 0) out.push(`</${listStack.pop().tag}>`);
   };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const blockMatch = /^\u0000CODEBLOCK_(\d+)\u0000$/.exec(line.trim());
-    if (blockMatch) {
-      closeList();
-      const b = blocks[Number(blockMatch[1])];
-      out.push(
-        `<div class="code-block"><div class="code-head"><span>${esc(b.lang)}</span><button type="button" class="copy-code-btn">Copy</button></div><pre><code>${esc(b.code)}</code></pre></div>`
-      );
+    const trimmed = line.trim();
+
+    if (trimmed === '') {
+      flushPara();
+      closeAllLists();
       continue;
     }
 
+    const blockMatch = /^\u0000CODEBLOCK_(\d+)\u0000$/.exec(trimmed);
+    if (blockMatch) {
+      flushPara();
+      closeAllLists();
+      out.push(renderCodeBlock(blocks[Number(blockMatch[1])]));
+      continue;
+    }
+
+    // GFM Table
     if (
       line.includes('|') &&
       i + 1 < lines.length &&
       /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i + 1])
     ) {
-      closeList();
+      flushPara();
+      closeAllLists();
       const splitRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim()));
       const headers = splitRow(line);
-      i++;
+      const alignCells = lines[++i].trim().replace(/^\||\|$/g, '').split('|').map((c) => {
+        const t = c.trim();
+        if (t.startsWith(':') && t.endsWith(':')) return 'center';
+        if (t.endsWith(':')) return 'right';
+        return 'left';
+      });
       const rows = [];
       while (i + 1 < lines.length && lines[i + 1].includes('|') && lines[i + 1].trim() !== '') {
         rows.push(splitRow(lines[++i]));
       }
       out.push(
-        `<table><thead><tr>${headers.map((h) => `<th>${h}</th>`).join('')}</tr></thead>` +
-        `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+        `<div class="table-wrap"><table><thead><tr>` +
+          headers.map((h, ci) => `<th style="text-align:${alignCells[ci] || 'left'}">${h}</th>`).join('') +
+        `</tr></thead><tbody>` +
+          rows.map((r) => `<tr>${r.map((c, ci) => `<td style="text-align:${alignCells[ci] || 'left'}">${c}</td>`).join('')}</tr>`).join('') +
+        `</tbody></table></div>`
       );
       continue;
     }
 
-    if (/^\s*---+\s*$/.test(line)) { closeList(); out.push('<hr />'); continue; }
-    const bq = /^>\s?(.*)$/.exec(line);
-    if (bq) { closeList(); out.push(`<blockquote>${inline(bq[1])}</blockquote>`); continue; }
-
-    const h3 = /^###\s+(.*)$/.exec(line);
-    const h2 = /^##\s+(.*)$/.exec(line);
-    const h1 = /^#\s+(.*)$/.exec(line);
-    if (h3) { closeList(); out.push(`<h3>${inline(h3[1])}</h3>`); continue; }
-    if (h2) { closeList(); out.push(`<h2>${inline(h2[1])}</h2>`); continue; }
-    if (h1) { closeList(); out.push(`<h1>${inline(h1[1])}</h1>`); continue; }
-
-    const ul = /^\s*[-*]\s+(.*)$/.exec(line);
-    if (ul) {
-      if (inList !== 'ul') { closeList(); out.push('<ul>'); inList = 'ul'; }
-      out.push(`<li>${inline(ul[1])}</li>`);
-      continue;
-    }
-    const ol = /^\s*\d+\.\s+(.*)$/.exec(line);
-    if (ol) {
-      if (inList !== 'ol') { closeList(); out.push('<ol>'); inList = 'ol'; }
-      out.push(`<li>${inline(ol[1])}</li>`);
+    // Horizontal rule
+    if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) {
+      flushPara();
+      closeAllLists();
+      out.push('<hr />');
       continue;
     }
 
-    if (line.trim() === '') { closeList(); continue; }
-    closeList();
-    out.push(`<p>${inline(line)}</p>`);
+    // Blockquotes & GitHub-style callout alerts (> [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING], > [!CAUTION])
+    const bqStart = /^>\s?(.*)$/.exec(line);
+    if (bqStart) {
+      flushPara();
+      closeAllLists();
+      const bqLines = [bqStart[1]];
+      while (i + 1 < lines.length && /^>\s?/.test(lines[i + 1])) {
+        bqLines.push(lines[++i].replace(/^>\s?/, ''));
+      }
+      const alertMatch = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i.exec(bqLines[0].trim());
+      if (alertMatch) {
+        const kind = alertMatch[1].toLowerCase();
+        const label = alertMatch[1].charAt(0).toUpperCase() + alertMatch[1].slice(1).toLowerCase();
+        const body = bqLines.slice(1).filter((l) => l.trim() !== '').map(inline).join('<br />');
+        out.push(`<div class="callout ${kind}"><div class="callout-title">${esc(label)}</div><div class="callout-body">${body}</div></div>`);
+      } else {
+        out.push(`<blockquote>${bqLines.map(inline).join('<br />')}</blockquote>`);
+      }
+      continue;
+    }
+
+    // Headings H1–H5
+    const hMatch = /^(#{1,5})\s+(.+)$/.exec(line);
+    if (hMatch) {
+      flushPara();
+      closeAllLists();
+      const level = hMatch[1].length;
+      out.push(`<h${level}>${inline(hMatch[2])}</h${level}>`);
+      continue;
+    }
+
+    // Unordered / Checklist / Ordered lists (with clean nesting)
+    const ulMatch = /^(\s*)[-*+]\s+(.*)$/.exec(line);
+    const olMatch = /^(\s*)\d+\.\s+(.*)$/.exec(line);
+    if (ulMatch || olMatch) {
+      flushPara();
+      const indent = Math.floor((ulMatch ? ulMatch[1] : olMatch[1]).length / 2);
+      const tag = ulMatch ? 'ul' : 'ol';
+      const content = ulMatch ? ulMatch[2] : olMatch[2];
+
+      closeListsTo(indent);
+      const top = listStack[listStack.length - 1];
+      if (!top || top.indent < indent) {
+        out.push(`<${tag}>`);
+        listStack.push({ tag, indent });
+      } else if (top.tag !== tag) {
+        out.push(`</${listStack.pop().tag}>`);
+        out.push(`<${tag}>`);
+        listStack.push({ tag, indent });
+      }
+
+      const taskMatch = ulMatch ? /^\[( |x|X)\]\s+(.*)$/.exec(content) : null;
+      if (taskMatch) {
+        const checked = taskMatch[1].toLowerCase() === 'x';
+        out.push(
+          `<li class="task-item${checked ? ' checked' : ''}">` +
+            `<span class="task-box" aria-hidden="true">${checked ? '✓' : ''}</span>` +
+            `<span>${inline(taskMatch[2])}</span>` +
+          `</li>`
+        );
+      } else {
+        out.push(`<li>${inline(content)}</li>`);
+      }
+      continue;
+    }
+
+    closeAllLists();
+    paraBuf.push(line);
   }
-  closeList();
+  flushPara();
+  closeAllLists();
 
-  return out.join('\n').replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_m, n) => {
-    const b = blocks[Number(n)];
-    return `<div class="code-block"><div class="code-head"><span>${esc(b.lang)}</span><button type="button" class="copy-code-btn">Copy</button></div><pre><code>${esc(b.code)}</code></pre></div>`;
-  });
+  return out.join('\n').replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_m, n) => renderCodeBlock(blocks[Number(n)]));
 }
 
 function formatRelTime(iso) {
@@ -207,12 +403,24 @@ function toolIconSvg(toolName) {
   return '<svg class="tool-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
 }
 
-function renderSegmentsHTML(segments) {
+function renderSegmentsHTML(segments, options = {}) {
   if (!segments || segments.length === 0) return '';
+  const includeIntermediateText = Boolean(options.includeIntermediateText);
+  // Find index of the last non-text segment so only text *before* tool calls is treated as intermediate narration
+  let lastWorkIdx = -1;
+  if (includeIntermediateText) {
+    for (let k = segments.length - 1; k >= 0; k--) {
+      if (segments[k].type !== 'text') { lastWorkIdx = k; break; }
+    }
+  }
   const cards = [];
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
-    if (seg.type === 'notice') {
+    if (seg.type === 'text') {
+      if (includeIntermediateText && i < lastWorkIdx && (seg.text || '').trim() !== '') {
+        cards.push(`<div class="work-note">${renderMarkdown(seg.text)}</div>`);
+      }
+    } else if (seg.type === 'notice') {
       cards.push(`<div class="notice-chip">${esc(seg.message)}</div>`);
     } else if (seg.type === 'tool-call') {
       const next = segments[i + 1];
@@ -244,6 +452,58 @@ function renderSegmentsHTML(segments) {
     }
   }
   return cards.join('');
+}
+
+function renderCompletedWorkBoxHTML(segments, durationMs) {
+  if (!segments || segments.length === 0) return '';
+  const inner = renderSegmentsHTML(segments, { includeIntermediateText: true });
+  if (!inner) return '';
+
+  const toolCounts = new Map();
+  let toolTotal = 0;
+  let noticeTotal = 0;
+  let errorCount = 0;
+  for (const seg of segments) {
+    if (seg.type === 'tool-call') {
+      toolTotal++;
+      const shortName = seg.toolName.startsWith('mcp__')
+        ? seg.toolName.split('__').slice(-1)[0]
+        : seg.toolName;
+      toolCounts.set(shortName, (toolCounts.get(shortName) || 0) + 1);
+    } else if (seg.type === 'tool-result' && seg.isError) {
+      errorCount++;
+    } else if (seg.type === 'notice') {
+      noticeTotal++;
+    }
+  }
+
+  const stepCount = toolTotal || noticeTotal;
+  const label = toolTotal > 0
+    ? `Worked through ${toolTotal} step${toolTotal === 1 ? '' : 's'}`
+    : `${noticeTotal} workspace note${noticeTotal === 1 ? '' : 's'}`;
+  const toolChips = [...toolCounts.entries()]
+    .slice(0, 5)
+    .map(([name, count]) => (count > 1 ? `${name} ×${count}` : name))
+    .join(' · ');
+  const errBadge = errorCount > 0
+    ? `<span class="work-err-pill">${errorCount} error${errorCount === 1 ? '' : 's'}</span>`
+    : '';
+  const durBadge = durationMs && toolTotal > 0
+    ? `<span class="work-dur">${(durationMs / 1000).toFixed(1)}s</span>`
+    : '';
+
+  return (
+    `<details class="work-bundle${errorCount > 0 ? ' has-error' : ''}" data-steps="${stepCount}">` +
+      `<summary class="work-bundle-head">` +
+        `<svg class="work-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>` +
+        `<span class="work-label">${esc(label)}</span>` +
+        (toolChips ? `<span class="work-tools-summary">${esc(toolChips)}</span>` : '') +
+        errBadge +
+        durBadge +
+      `</summary>` +
+      `<div class="work-bundle-body">${inner}</div>` +
+    `</details>`
+  );
 }
 
 function renderColoredDiff(patchText) {
@@ -506,13 +766,15 @@ function renderSnapshot(snap) {
       ? `<div class="msg-attachments">${renderAttachmentsPillsHTML(t.attachments)}</div>`
       : '';
 
+    const workBoxHtml = renderCompletedWorkBoxHTML(t.segments, t.durationMs);
+
     return (
       `<div class="turn">` +
         `<div class="msg-user-wrap"><div class="msg-user-col">${attHtml}<div class="msg-user">${esc(t.userPrompt)}</div></div></div>` +
         `<div class="msg-assistant${t.isSystemNotice ? ' notice' : ''}">` +
           `<div class="asst-avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><use href="#astra-emblem" /></svg></div>` +
           `<div class="asst-body">` +
-            `<div class="segments">${renderSegmentsHTML(t.segments)}</div>` +
+            workBoxHtml +
             `<div class="markdown">${renderMarkdown(t.agentResponse)}</div>` +
             `<div class="turn-foot">` +
               `<button type="button" class="foot-btn" data-copy-turn="${idx}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy</button>` +

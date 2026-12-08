@@ -479,6 +479,39 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 						appendNotice(trimmed, getWorkspaceGitDiff(cwd));
 						return;
 
+					case 'steps': {
+						const lastWithSteps = [...history]
+							.reverse()
+							.find(
+								(t) =>
+									!t.isSystemNotice &&
+									t.segments?.some(
+										(s) => s.type === 'tool-call' || s.type === 'tool-result' || s.type === 'notice',
+									),
+							);
+						if (!lastWithSteps || !lastWithSteps.segments) {
+							appendNotice(trimmed, 'No intermediate tool steps recorded in this session yet.');
+							return;
+						}
+						const lines: string[] = [
+							`### Working Steps for: "${lastWithSteps.userPrompt.slice(0, 72)}"`,
+						];
+						for (const seg of lastWithSteps.segments) {
+							if (seg.type === 'tool-call') {
+								lines.push(
+									`- **${seg.toolName}** \`${seg.summary ?? JSON.stringify(seg.input)}\``,
+								);
+							} else if (seg.type === 'tool-result') {
+								const snippet = seg.output.replace(/\s+/g, ' ').trim().slice(0, 220);
+								lines.push(`  - ${seg.isError ? '**[error]** ' : ''}${snippet}`);
+							} else if (seg.type === 'notice') {
+								lines.push(`- _Note:_ ${seg.message}`);
+							}
+						}
+						appendNotice(trimmed, lines.join('\n'));
+						return;
+					}
+
 					case 'status': {
 						const connectedMcp = mcpStatuses.filter((s) => s.state === 'connected');
 						const totalMcpTools = connectedMcp.reduce((sum, s) => sum + s.toolCount, 0);

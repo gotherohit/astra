@@ -38,7 +38,7 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - Automatic loading of workspace instructions (`ASTRA.md`, `CLAUDE.md`, or `GEMINI.md`).
 - **Built-in Local Web Studio UI (`astra ui`)**
   - Launch a full Dark/Light studio UI in your browser on Windows, macOS, or Linux via `astra ui` (no separate installer or signing required).
-  - Calm Sessions-focused sidebar with unified tabbed **Settings** (**Models** · **MCP** · **Skills** · **General**), a single `+` composer menu (`Upload file or image`, `@file`, `/skill`), drag-and-drop & `Ctrl+V` screenshot paste with live preview chips, topbar syntax-colored **Git Diff** + **Undo**, and **per-turn `Restore before this turn`** file rollback.
+  - Calm Sessions-focused sidebar with unified tabbed **Settings** (**Models** · **MCP** · **Skills** · **General**), a single `+` composer menu (`Upload file or image`, `@file`, `/skill`), drag-and-drop & `Ctrl+V` screenshot paste with live preview chips, studio-grade formatted responses (syntax-highlighted code blocks, GFM tables, callouts, checklists) with a **single collapsible `Worked through N steps` box** once done, topbar syntax-colored **Git Diff** + **Undo**, and **per-turn `Restore before this turn`** file rollback.
   - Shares the exact same `AstraAgent`, `~/.astra/` sessions, providers (incl. GCP Vertex ADC), MCP connectors, skills, checkpoints, and `/compact` as the CLI — and updates in lockstep via `astra update`.
   - Secured strictly on `127.0.0.1` with a per-launch 256-bit auth token (`HttpOnly; SameSite=Strict` cookie) plus Host/Origin checks.
 - **Built-in Update Check, Self-Update & Self-Uninstall**
@@ -140,6 +140,7 @@ astra --help                # Show CLI help
 | `/compact [focus]` | Compact older turns into structured working memory (keeps recent turns) |
 | `/undo` | Revert all file edits/writes from the most recent agent turn |
 | `/diff` | Show git status and uncommitted diff summary |
+| `/steps` | Expand full intermediate tool steps from the last turn (alias: `/trace`) |
 | `/status` | Show workspace dashboard (model, effort, MCP, skills, checkpoints, usage) |
 | `/usage` | Show session token usage and turn count |
 | `/permissions [reset]` | View or clear session-approved tools |

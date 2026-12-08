@@ -129,6 +129,50 @@ function formatTurnMeta(turn: ConversationTurn): string {
 	return parts.join(' · ');
 }
 
+function summarizeCompletedWork(segments: Segment[] | undefined): {
+	label: string;
+	toolsText: string;
+	errorCount: number;
+	errorLines: string[];
+	notices: string[];
+} | null {
+	if (!segments || segments.length === 0) return null;
+	const counts = new Map<string, number>();
+	let toolTotal = 0;
+	let errorCount = 0;
+	const errorLines: string[] = [];
+	const notices: string[] = [];
+
+	for (const seg of segments) {
+		if (seg.type === 'tool-call') {
+			toolTotal++;
+			const shortName = seg.toolName.startsWith('mcp__')
+				? (seg.toolName.split('__').slice(-1)[0] ?? seg.toolName)
+				: seg.toolName;
+			counts.set(shortName, (counts.get(shortName) ?? 0) + 1);
+		} else if (seg.type === 'tool-result' && seg.isError) {
+			errorCount++;
+			errorLines.push(`${seg.toolName}: ${seg.output.slice(0, 120)}`);
+		} else if (seg.type === 'notice') {
+			notices.push(seg.message);
+		}
+	}
+
+	if (toolTotal === 0 && notices.length === 0) return null;
+
+	const toolsText = [...counts.entries()]
+		.slice(0, 6)
+		.map(([name, c]) => (c > 1 ? `${name} ×${c}` : name))
+		.join(', ');
+
+	const label =
+		toolTotal > 0
+			? `Worked through ${toolTotal} step${toolTotal === 1 ? '' : 's'}`
+			: `${notices.length} note${notices.length === 1 ? '' : 's'}`;
+
+	return { label, toolsText, errorCount, errorLines, notices };
+}
+
 export function ResponseView({
 	history,
 	liveTurn,
@@ -184,11 +228,44 @@ export function ResponseView({
 								<Text color={turn.isSystemNotice ? BRAND.orange : BRAND.blueBright} bold>
 									{turn.isSystemNotice ? 'System:' : 'Astra:'}
 								</Text>
-								{turn.segments && turn.segments.length > 0 ? (
-									turn.segments.map((seg, i) => renderSegment(seg, i, false))
-								) : (
-									<MarkdownText text={turn.agentResponse} />
-								)}
+								{(() => {
+									const work = summarizeCompletedWork(turn.segments);
+									if (!work) return null;
+									return (
+										<Box
+											flexDirection="column"
+											borderStyle="round"
+											borderColor={work.errorCount > 0 ? 'red' : 'gray'}
+											paddingX={1}
+											marginBottom={1}
+										>
+											<Text color="gray" dimColor wrap="truncate-end">
+												<Text color={BRAND.orangeBright}>▸ </Text>
+												<Text color="white" bold>
+													{work.label}
+												</Text>
+												{work.toolsText ? ` · ${work.toolsText}` : ''}
+												{work.errorCount > 0 ? (
+													<Text color="red">
+														{` · ${work.errorCount} error${work.errorCount === 1 ? '' : 's'}`}
+													</Text>
+												) : null}
+												{'  (/steps to expand)'}
+											</Text>
+											{work.notices.slice(0, 2).map((n, ni) => (
+												<Text key={`n-${ni}`} color="gray" dimColor wrap="truncate-end">
+													ℹ {n}
+												</Text>
+											))}
+											{work.errorLines.slice(0, 2).map((e, ei) => (
+												<Text key={`e-${ei}`} color="red" wrap="truncate-end">
+													↳ {e}
+												</Text>
+											))}
+										</Box>
+									);
+								})()}
+								<MarkdownText text={turn.agentResponse} />
 							</Box>
 
 							<Text color="gray" dimColor>
