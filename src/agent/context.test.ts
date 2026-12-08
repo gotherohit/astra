@@ -124,4 +124,43 @@ describe('context & system prompt', () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	test('buildBoundedMessages emits multimodal image and PDF file parts alongside text attachments', () => {
+		const msgs = buildBoundedMessages([], 'Describe these files', {
+			attachments: [
+				{
+					name: 'notes.csv',
+					kind: 'text',
+					mediaType: 'text/csv',
+					text: 'a,b\n1,2\n',
+					sizeBytes: 8,
+				},
+				{
+					name: 'chart.png',
+					kind: 'image',
+					mediaType: 'image/png',
+					data: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+					sizeBytes: 4,
+				},
+				{
+					name: 'report.pdf',
+					kind: 'pdf',
+					mediaType: 'application/pdf',
+					data: new Uint8Array(Buffer.from('%PDF-1.4', 'utf-8')),
+					sizeBytes: 8,
+				},
+			],
+		});
+		const last = msgs[msgs.length - 1];
+		expect(last?.role).toBe('user');
+		expect(Array.isArray(last?.content)).toBe(true);
+		const parts = last?.content as Array<{ type: string; text?: string; mediaType?: string }>;
+		expect(parts).toHaveLength(3);
+		expect(parts[0]?.type).toBe('text');
+		expect(parts[0]?.text).toContain('<file name="notes.csv"');
+		expect(parts[1]?.type).toBe('image');
+		expect(parts[1]?.mediaType).toBe('image/png');
+		expect(parts[2]?.type).toBe('file');
+		expect(parts[2]?.mediaType).toBe('application/pdf');
+	});
 });

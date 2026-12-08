@@ -6,11 +6,18 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import type {
 	AgentActivity,
+	Attachment,
 	ConversationTurn,
 	Segment,
 	SessionUsage,
 } from '../agent/types.js';
 import { AstraAgent } from '../agent/AstraAgent.js';
+import {
+	MAX_ATTACHMENTS_PER_TURN,
+	parseUploadedAttachment,
+	toAttachmentSummary,
+	type RawUploadedAttachment,
+} from '../agent/attachments.js';
 import { compactConversation, shouldAutoCompact } from '../agent/context.js';
 import { buildProviderOptions } from '../agent/effort.js';
 import { formatAgentError } from '../agent/errors.js';
@@ -58,6 +65,7 @@ import {
 import { checkForUpdate, type UpdateCheckResult } from '../updater/index.js';
 
 const MAX_BODY_BYTES = 256 * 1024;
+const MAX_CHAT_BODY_BYTES = 24 * 1024 * 1024; // 24 MB for base64-encoded images, PDFs & files
 const SESSION_COOKIE_NAME = 'astra_session';
 
 const MIME_TYPES: Record<string, string> = {
@@ -107,13 +115,16 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 	res.end(payload);
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJsonBody(
+	req: IncomingMessage,
+	maxBytes: number = MAX_BODY_BYTES,
+): Promise<Record<string, unknown>> {
 	const chunks: Buffer[] = [];
 	let total = 0;
 	for await (const chunk of req) {
 		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 		total += buf.length;
-		if (total > MAX_BODY_BYTES) {
+		if (total > maxBytes) {
 			throw new Error('Request body too large.');
 		}
 		chunks.push(buf);
@@ -186,6 +197,7 @@ function serializeTurn(t: ConversationTurn) {
 		userPrompt: t.userPrompt,
 		agentResponse: t.agentResponse,
 		segments: t.segments ?? [],
+		attachments: t.attachments ?? [],
 		usage: t.usage,
 		durationMs: t.durationMs,
 		timestamp: t.timestamp.toISOString(),
@@ -342,32 +354,41 @@ export async function startAstraWebServer(
 		});
 	};
 
-	const handleRunPrompt = async (rawPrompt: string) => {
+	const handleRunPrompt = async (rawPrompt: string, uploadedAttachments: Attachment[] = []) => {
 		const trimmed = rawPrompt.trim();
-		if (trimmed === '' || isRunning) return;
+		if ((trimmed === '' && uploadedAttachments.length === 0) || isRunning) return;
 
-		promptHistory = appendPromptHistory(trimmed, promptHistory);
+		const effectiveRaw = trimmed || 'Inspect the attached file(s) and explain what you see.';
+		if (trimmed !== '') {
+			promptHistory = appendPromptHistory(trimmed, promptHistory);
+		}
 
 		// Handle direct /<skill> invocation identically to TUI
-		let promptToSend = trimmed;
-		let displayPrompt = trimmed;
-		if (trimmed.startsWith('/')) {
-			const spaceIdx = trimmed.indexOf(' ');
-			const head = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
-			const rest = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+		let promptToSend = effectiveRaw;
+		let displayPrompt = trimmed || `Attached ${uploadedAttachments.map((a) => a.name).join(', ')}`;
+		if (effectiveRaw.startsWith('/')) {
+			const spaceIdx = effectiveRaw.indexOf(' ');
+			const head = (spaceIdx === -1 ? effectiveRaw : effectiveRaw.slice(0, spaceIdx)).toLowerCase();
+			const rest = spaceIdx === -1 ? '' : effectiveRaw.slice(spaceIdx + 1).trim();
 			const matchedSkill = skills.find((s) => `/${s.name.toLowerCase()}` === head);
 			if (matchedSkill) {
 				promptToSend =
 					`Apply the installed skill "${matchedSkill.name}" (${matchedSkill.filePath}).\n` +
 					`Follow these skill instructions strictly:\n\n${matchedSkill.body}\n\n` +
 					`User request: ${rest || `Run the ${matchedSkill.name} skill for the current workspace.`}`;
-				displayPrompt = trimmed;
+				displayPrompt = effectiveRaw;
 			}
 		}
 
-		// Expand @file mentions securely inside cwd
+		// Expand @file mentions securely inside cwd (supports text, CSV, MD, code, images, PDFs)
 		const expanded = expandFileMentions(promptToSend, cwd);
 		promptToSend = expanded.prompt;
+
+		const allAttachments: Attachment[] = [...expanded.attachments, ...uploadedAttachments].slice(
+			0,
+			MAX_ATTACHMENTS_PER_TURN,
+		);
+		const attachmentSummaries = allAttachments.map(toAttachmentSummary);
 
 		isRunning = true;
 		const controller = new AbortController();
@@ -375,7 +396,11 @@ export async function startAstraWebServer(
 		const startedAt = Date.now();
 		emit('run-start', {
 			prompt: displayPrompt,
-			attachedFiles: expanded.attachedFiles,
+			attachedFiles: [
+				...expanded.attachedFiles,
+				...uploadedAttachments.map((a) => a.name),
+			],
+			attachments: attachmentSummaries,
 			missingFiles: expanded.missingFiles,
 		});
 
@@ -408,6 +433,7 @@ export async function startAstraWebServer(
 					prompt: promptToSend,
 					conversationHistory: history,
 					compactedSummary,
+					attachments: allAttachments.length > 0 ? allAttachments : undefined,
 				},
 				{
 					model: active.model,
@@ -453,6 +479,7 @@ export async function startAstraWebServer(
 				userPrompt: displayPrompt,
 				agentResponse: output.response,
 				segments: output.segments.length > 0 ? output.segments : runSegments,
+				...(attachmentSummaries.length > 0 ? { attachments: attachmentSummaries } : {}),
 				usage: output.usage,
 				durationMs: Date.now() - startedAt,
 				timestamp: new Date(),
@@ -594,18 +621,44 @@ export async function startAstraWebServer(
 				}
 
 				if (method === 'POST' && pathname === '/api/chat') {
-					const body = await readJsonBody(req);
+					const body = await readJsonBody(req, MAX_CHAT_BODY_BYTES);
 					const prompt = typeof body['prompt'] === 'string' ? body['prompt'] : '';
-					if (prompt.trim() === '') {
-						sendJson(res, 400, { error: 'Prompt cannot be empty.' });
+					const rawList = Array.isArray(body['attachments'])
+						? (body['attachments'] as RawUploadedAttachment[])
+						: [];
+
+					if (rawList.length > MAX_ATTACHMENTS_PER_TURN) {
+						sendJson(res, 400, {
+							error: `Too many attachments (max ${MAX_ATTACHMENTS_PER_TURN} per message).`,
+						});
+						return;
+					}
+
+					const parsedAttachments: Attachment[] = [];
+					for (const item of rawList) {
+						if (typeof item !== 'object' || item === null) continue;
+						const parsed = parseUploadedAttachment(item);
+						if (!parsed.ok) {
+							const itemName = typeof item.name === 'string' ? item.name : 'file';
+							sendJson(res, 400, { error: `Could not attach "${itemName}": ${parsed.reason}` });
+							return;
+						}
+						parsedAttachments.push(parsed.attachment);
+					}
+
+					if (prompt.trim() === '' && parsedAttachments.length === 0) {
+						sendJson(res, 400, { error: 'Prompt or attachment is required.' });
 						return;
 					}
 					if (isRunning) {
 						sendJson(res, 409, { error: 'A turn is already in progress.' });
 						return;
 					}
-					void handleRunPrompt(prompt);
-					sendJson(res, 202, { accepted: true });
+					void handleRunPrompt(prompt, parsedAttachments);
+					sendJson(res, 202, {
+						accepted: true,
+						attachments: parsedAttachments.map(toAttachmentSummary),
+					});
 					return;
 				}
 

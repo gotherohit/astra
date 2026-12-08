@@ -560,6 +560,37 @@ code, pre, kbd { font-family: var(--mono); font-variant-ligatures: none; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 .msg-user-wrap { display: flex; justify-content: flex-end; }
+.msg-user-col { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 80%; }
+.msg-user-col .msg-user { max-width: 100%; }
+.msg-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.msg-att-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--fg2);
+  font: 500 11.5px var(--mono);
+  max-width: 240px;
+}
+.msg-att-pill .att-kind {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.msg-att-pill .att-kind.pdf { background: var(--orange-soft); color: var(--orange-bright); }
+.msg-att-pill .att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-user {
   max-width: 80%;
   background: var(--user-bubble);
@@ -768,6 +799,69 @@ code, pre, kbd { font-family: var(--mono); font-variant-ligatures: none; }
   border-color: rgba(56, 189, 248, 0.5);
   box-shadow: var(--inner-light), 0 0 0 3px rgba(56, 189, 248, 0.12), var(--shadow-md);
 }
+.composer-surface.drag-over {
+  border-color: var(--blue);
+  border-style: dashed;
+  box-shadow: var(--inner-light), 0 0 0 4px rgba(56, 189, 248, 0.18), var(--shadow-md);
+}
+.attach-tray {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding-bottom: 4px;
+}
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+  max-width: 240px;
+  font-size: 12px;
+}
+.attach-thumb {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.attach-ext-badge {
+  min-width: 30px;
+  height: 26px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font: 700 10px var(--mono);
+  display: grid;
+  place-items: center;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+.attach-ext-badge.pdf { background: var(--orange-soft); color: var(--orange-bright); }
+.attach-meta { min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.attach-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-size { font: 500 10.5px var(--mono); color: var(--dim); }
+.attach-rm {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.attach-rm:hover { background: var(--bg-elev); color: var(--fg); }
 .composer-surface textarea {
   width: 100%;
   resize: none;

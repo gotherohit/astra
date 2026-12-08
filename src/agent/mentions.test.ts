@@ -41,5 +41,30 @@ describe('@file mentions', () => {
 		expect(res.missingFiles).toContain('../outside.txt (outside workspace)');
 		expect(res.prompt).toContain('<file path="src/App.tsx">');
 		expect(res.prompt).toContain('export const App = () => null;');
+		expect(res.attachments).toEqual([]);
+	});
+
+	test('expandFileMentions handles images, PDFs, quoted paths with spaces, and rejects unsupported binaries', () => {
+		const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+		const pdf = Buffer.from('%PDF-1.4\n%%EOF', 'utf-8');
+		const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]);
+		writeFileSync(join(workdir, 'chart.png'), png);
+		writeFileSync(join(workdir, 'spec.pdf'), pdf);
+		writeFileSync(join(workdir, 'sales report.csv'), 'q,rev\nQ1,42\n', 'utf-8');
+		writeFileSync(join(workdir, 'bundle.zip'), zip);
+
+		const res = expandFileMentions(
+			'Analyze @chart.png @spec.pdf @"sales report.csv" and @bundle.zip',
+			workdir,
+		);
+		expect(res.attachedFiles).toEqual(['chart.png', 'spec.pdf', 'sales report.csv']);
+		expect(res.attachments).toHaveLength(2);
+		expect(res.attachments[0]?.kind).toBe('image');
+		expect(res.attachments[0]?.mediaType).toBe('image/png');
+		expect(res.attachments[1]?.kind).toBe('pdf');
+		expect(res.attachments[1]?.mediaType).toBe('application/pdf');
+		expect(res.prompt).toContain('<file path="sales report.csv">');
+		expect(res.prompt).toContain('Q1,42');
+		expect(res.missingFiles.some((m) => m.includes('bundle.zip'))).toBe(true);
 	});
 });

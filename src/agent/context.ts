@@ -1,5 +1,5 @@
 import { generateText, type LanguageModel, type LanguageModelUsage, type ModelMessage } from 'ai';
-import type { ConversationTurn } from './types.js';
+import type { Attachment, ConversationTurn } from './types.js';
 import type { StreamProviderOptions } from './effort.js';
 import { isUnsupportedProviderOptionError } from './errors.js';
 
@@ -86,6 +86,7 @@ export function buildBoundedMessages(
 		compactedSummary?: string;
 		maxChars?: number;
 		maxTurns?: number;
+		attachments?: Attachment[];
 	} = {},
 ): ModelMessage[] {
 	const maxChars = options.maxChars ?? MAX_HISTORY_CHARS;
@@ -137,7 +138,44 @@ export function buildBoundedMessages(
 		messages.push({ role: 'assistant', content: turn.agentResponse });
 	}
 
-	messages.push({ role: 'user', content: prompt });
+	const attachments = options.attachments ?? [];
+	const textAttachments = attachments.filter((a) => a.kind === 'text' && a.text !== undefined);
+	const binaryAttachments = attachments.filter(
+		(a) => (a.kind === 'image' || a.kind === 'pdf') && a.data !== undefined,
+	);
+
+	const finalPromptText =
+		textAttachments.length > 0
+			? `${prompt}\n\n[Attached files]\n${textAttachments
+					.map((a) => `<file name="${a.name}" type="${a.mediaType}">\n${a.text ?? ''}\n</file>`)
+					.join('\n\n')}`
+			: prompt;
+
+	if (binaryAttachments.length === 0) {
+		messages.push({ role: 'user', content: finalPromptText });
+		return messages;
+	}
+
+	const parts: Array<
+		| { type: 'text'; text: string }
+		| { type: 'image'; image: Uint8Array; mediaType: string }
+		| { type: 'file'; data: Uint8Array; mediaType: string; filename?: string }
+	> = [{ type: 'text', text: finalPromptText }];
+
+	for (const att of binaryAttachments) {
+		if (att.kind === 'image' && att.data) {
+			parts.push({ type: 'image', image: att.data, mediaType: att.mediaType });
+		} else if (att.kind === 'pdf' && att.data) {
+			parts.push({
+				type: 'file',
+				data: att.data,
+				mediaType: att.mediaType,
+				filename: att.name,
+			});
+		}
+	}
+
+	messages.push({ role: 'user', content: parts });
 	return messages;
 }
 

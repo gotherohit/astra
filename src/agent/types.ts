@@ -25,11 +25,28 @@ export type AgentActivity =
 
 export type Segment = { type: 'text'; text: string } | AgentEvent;
 
+export type AttachmentKind = 'image' | 'pdf' | 'text';
+
+export interface AttachmentSummary {
+	name: string;
+	kind: AttachmentKind;
+	mediaType: string;
+	sizeBytes: number;
+}
+
+export interface Attachment extends AttachmentSummary {
+	/** Raw binary bytes for images and PDFs. */
+	data?: Uint8Array;
+	/** Decoded UTF-8 text content for text, code, CSV, Markdown, JSON, etc. */
+	text?: string;
+}
+
 export interface ConversationTurn {
 	id: string;
 	userPrompt: string;
 	agentResponse: string;
 	segments?: Segment[];
+	attachments?: AttachmentSummary[];
 	usage?: LanguageModelUsage;
 	durationMs?: number;
 	timestamp: Date;
@@ -40,6 +57,7 @@ export interface AgentInput {
 	prompt: string;
 	conversationHistory: ConversationTurn[];
 	compactedSummary?: string;
+	attachments?: Attachment[];
 }
 
 export interface AgentOutput {

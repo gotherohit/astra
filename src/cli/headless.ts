@@ -35,6 +35,12 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 			: options.prompt;
 
 	const expanded = expandFileMentions(basePrompt, cwd);
+	if (expanded.attachedFiles.length > 0) {
+		process.stderr.write(`[astra] 📎 Attached: ${expanded.attachedFiles.join(', ')}\n`);
+	}
+	if (expanded.missingFiles.length > 0) {
+		process.stderr.write(`[astra] ⚠ Could not attach: ${expanded.missingFiles.join(', ')}\n`);
+	}
 
 	let active;
 	try {
@@ -59,7 +65,11 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 
 		let wroteText = false;
 		const output = await agent.run(
-			{ prompt: expanded.prompt, conversationHistory: [] },
+			{
+				prompt: expanded.prompt,
+				conversationHistory: [],
+				attachments: expanded.attachments.length > 0 ? expanded.attachments : undefined,
+			},
 			{
 				model: active.model,
 				providerOptions: effortMapping.providerOptions,

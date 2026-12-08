@@ -718,6 +718,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 						prompt: promptToSend,
 						conversationHistory: workingHistory,
 						compactedSummary: workingSummary,
+						attachments: mentionRes.attachments.length > 0 ? mentionRes.attachments : undefined,
 					},
 					{
 						model: active.model,

@@ -15,6 +15,7 @@ const state = {
   popupItems: [],
   popupSel: 0,
   popupMode: null, // 'slash' | 'file' | null
+  pendingAttachments: [], // [{ id, name, kind, mediaType, sizeBytes, base64, previewUrl? }]
 };
 
 const CUSTOM_MODEL = '__custom__';
@@ -262,7 +263,117 @@ function scrollToBottom() {
 
 function updateSendEnabled() {
   const hasText = $('promptInput').value.trim() !== '';
-  $('sendBtn').disabled = !hasText || Boolean(state.snapshot?.isRunning);
+  const hasFiles = state.pendingAttachments.length > 0;
+  $('sendBtn').disabled = (!hasText && !hasFiles) || Boolean(state.snapshot?.isRunning);
+}
+
+function formatFileSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function fileExtLabel(name, kind) {
+  const m = /\.([a-zA-Z0-9]{1,6})$/.exec(name || '');
+  if (m) return m[1].toUpperCase();
+  if (kind === 'image') return 'IMG';
+  if (kind === 'pdf') return 'PDF';
+  return 'TXT';
+}
+
+function renderAttachmentsPillsHTML(attachments) {
+  if (!attachments || attachments.length === 0) return '';
+  return attachments.map((a) => {
+    const badge = fileExtLabel(a.name, a.kind);
+    const kindCls = a.kind === 'pdf' ? ' pdf' : '';
+    return (
+      `<span class="msg-att-pill" title="${esc(a.name)} (${formatFileSize(a.sizeBytes || 0)})">` +
+        `<span class="att-kind${kindCls}">${esc(badge)}</span>` +
+        `<span class="att-name">${esc(a.name)}</span>` +
+      `</span>`
+    );
+  }).join('');
+}
+
+function renderPendingAttachments() {
+  const tray = $('attachTray');
+  if (state.pendingAttachments.length === 0) {
+    tray.innerHTML = '';
+    tray.classList.add('hidden');
+    updateSendEnabled();
+    return;
+  }
+  tray.classList.remove('hidden');
+  tray.innerHTML = state.pendingAttachments.map((a) => {
+    const thumb = a.kind === 'image' && a.previewUrl
+      ? `<img class="attach-thumb" src="${a.previewUrl}" alt="${esc(a.name)}" />`
+      : `<span class="attach-ext-badge${a.kind === 'pdf' ? ' pdf' : ''}">${esc(fileExtLabel(a.name, a.kind))}</span>`;
+    return (
+      `<div class="attach-chip" title="${esc(a.name)}">` +
+        thumb +
+        `<div class="attach-meta">` +
+          `<span class="attach-name">${esc(a.name)}</span>` +
+          `<span class="attach-size">${formatFileSize(a.sizeBytes)}</span>` +
+        `</div>` +
+        `<button type="button" class="attach-rm" data-rm-att="${esc(a.id)}" aria-label="Remove attachment">&times;</button>` +
+      `</div>`
+    );
+  }).join('');
+  updateSendEnabled();
+}
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
+const DISALLOWED_BIN_RE = /\.(exe|dll|so|dylib|bin|zip|tar|gz|7z|rar|mp3|wav|ogg|flac|mp4|mov|avi|mkv|webm|docx?|xlsx?|pptx?|sqlite|db|wasm)$/i;
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addFilesToPending(fileList) {
+  const files = Array.from(fileList || []);
+  if (files.length === 0) return;
+
+  for (const file of files) {
+    if (state.pendingAttachments.length >= 8) {
+      showToast('Maximum 8 attachments per message.');
+      break;
+    }
+    const name = file.name || `pasted-image-${Date.now()}.png`;
+    const isImage = file.type.startsWith('image/') || IMAGE_EXT_RE.test(name);
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(name);
+
+    if (!isImage && !isPdf && DISALLOWED_BIN_RE.test(name)) {
+      showToast(`Unsupported binary file: ${name}. Attach images, PDFs, or text/code/CSV/MD files.`);
+      continue;
+    }
+
+    const maxBytes = isPdf ? 12 * 1024 * 1024 : isImage ? 8 * 1024 * 1024 : 2 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      showToast(`"${name}" is too large (max ${formatFileSize(maxBytes)}).`);
+      continue;
+    }
+
+    try {
+      const dataUrl = await readFileAsDataURL(file);
+      state.pendingAttachments.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name,
+        kind: isImage ? 'image' : isPdf ? 'pdf' : 'text',
+        mediaType: file.type || (isPdf ? 'application/pdf' : isImage ? 'image/png' : 'text/plain'),
+        sizeBytes: file.size,
+        base64: dataUrl,
+        previewUrl: isImage ? dataUrl : null,
+      });
+    } catch (err) {
+      showToast(err.message || `Could not attach ${name}`);
+    }
+  }
+  renderPendingAttachments();
 }
 
 // ---------- Rendering ----------
@@ -371,9 +482,13 @@ function renderSnapshot(snap) {
         `</button>`
       : '';
 
+    const attHtml = t.attachments && t.attachments.length > 0
+      ? `<div class="msg-attachments">${renderAttachmentsPillsHTML(t.attachments)}</div>`
+      : '';
+
     return (
       `<div class="turn">` +
-        `<div class="msg-user-wrap"><div class="msg-user">${esc(t.userPrompt)}</div></div>` +
+        `<div class="msg-user-wrap"><div class="msg-user-col">${attHtml}<div class="msg-user">${esc(t.userPrompt)}</div></div></div>` +
         `<div class="msg-assistant${t.isSystemNotice ? ' notice' : ''}">` +
           `<div class="asst-avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><use href="#astra-emblem" /></svg></div>` +
           `<div class="asst-body">` +
@@ -463,6 +578,14 @@ function connectEvents() {
     state.liveSegments = [];
     state.runStartedAt = Date.now();
     $('welcomeView').classList.add('hidden');
+    const liveAtt = $('liveUserAttachments');
+    if (data.attachments && data.attachments.length > 0) {
+      liveAtt.innerHTML = renderAttachmentsPillsHTML(data.attachments);
+      liveAtt.classList.remove('hidden');
+    } else {
+      liveAtt.innerHTML = '';
+      liveAtt.classList.add('hidden');
+    }
     $('liveUserPrompt').textContent = data.prompt;
     $('liveSegments').innerHTML = '';
     $('liveMarkdown').innerHTML = '';
@@ -846,41 +969,52 @@ function autoResizeInput() {
 async function sendPrompt() {
   const input = $('promptInput');
   const raw = input.value.trim();
-  if (!raw || state.snapshot?.isRunning) return;
+  const hasFiles = state.pendingAttachments.length > 0;
+  if ((!raw && !hasFiles) || state.snapshot?.isRunning) return;
 
   hidePopup();
   closePlusMenu();
 
-  if (raw === '/config') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('models'); return; }
-  if (raw === '/mcp') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('mcp'); return; }
-  if (raw === '/skills') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('skills'); return; }
-  if (raw === '/diff') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openDiffModal(); return; }
-  if (raw === '/new' || raw === '/clear') {
-    input.value = ''; autoResizeInput(); updateSendEnabled();
-    await api('/api/sessions/new', { method: 'POST' });
-    showToast('Started a new session');
-    return;
+  if (!hasFiles) {
+    if (raw === '/config') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('models'); return; }
+    if (raw === '/mcp') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('mcp'); return; }
+    if (raw === '/skills') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('skills'); return; }
+    if (raw === '/diff') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openDiffModal(); return; }
+    if (raw === '/new' || raw === '/clear') {
+      input.value = ''; autoResizeInput(); updateSendEnabled();
+      await api('/api/sessions/new', { method: 'POST' });
+      showToast('Started a new session');
+      return;
+    }
+    if (raw === '/undo') {
+      input.value = ''; autoResizeInput(); updateSendEnabled();
+      await handleUndo();
+      return;
+    }
+    if (raw === '/compact' || raw.startsWith('/compact ')) {
+      const focus = raw.slice('/compact'.length).trim();
+      input.value = ''; autoResizeInput(); updateSendEnabled();
+      await handleCompact(focus);
+      return;
+    }
   }
-  if (raw === '/undo') {
-    input.value = ''; autoResizeInput(); updateSendEnabled();
-    await handleUndo();
-    return;
-  }
-  if (raw === '/compact' || raw.startsWith('/compact ')) {
-    const focus = raw.slice('/compact'.length).trim();
-    input.value = ''; autoResizeInput(); updateSendEnabled();
-    await handleCompact(focus);
-    return;
-  }
+
+  const outboundAttachments = state.pendingAttachments.map((a) => ({
+    name: a.name,
+    mediaType: a.mediaType,
+    base64: a.base64,
+  }));
 
   input.value = '';
   state.historyIdx = -1;
+  state.pendingAttachments = [];
+  renderPendingAttachments();
   autoResizeInput();
   updateSendEnabled();
   try {
     await api('/api/chat', {
       method: 'POST',
-      body: JSON.stringify({ prompt: raw }),
+      body: JSON.stringify({ prompt: raw, attachments: outboundAttachments }),
     });
   } catch (err) {
     showToast(err.message);
@@ -987,6 +1121,65 @@ $('plusBtn').addEventListener('click', (e) => {
 document.addEventListener('click', (e) => {
   if (!$('plusMenu').contains(e.target) && !$('plusBtn').contains(e.target)) {
     closePlusMenu();
+  }
+});
+
+$('plusUploadFile').addEventListener('click', () => {
+  closePlusMenu();
+  const picker = $('composerFileInput');
+  picker.value = '';
+  picker.click();
+});
+
+$('composerFileInput').addEventListener('change', (e) => {
+  void addFilesToPending(e.target.files);
+});
+
+$('attachTray').addEventListener('click', (e) => {
+  const rm = e.target.closest('[data-rm-att]');
+  if (!rm) return;
+  state.pendingAttachments = state.pendingAttachments.filter((a) => a.id !== rm.dataset.rmAtt);
+  renderPendingAttachments();
+});
+
+// Paste screenshots / images / files directly into composer
+$('promptInput').addEventListener('paste', (e) => {
+  const items = Array.from(e.clipboardData?.items || []);
+  const files = items
+    .filter((it) => it.kind === 'file')
+    .map((it) => it.getAsFile())
+    .filter(Boolean);
+  if (files.length > 0) {
+    e.preventDefault();
+    void addFilesToPending(files);
+  }
+});
+
+// Drag & drop files onto the workspace / composer
+const composerSurface = $('composerSurface');
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => {
+  if (Array.from(e.dataTransfer?.types || []).includes('Files')) {
+    e.preventDefault();
+    dragDepth++;
+    composerSurface.classList.add('drag-over');
+  }
+});
+window.addEventListener('dragover', (e) => {
+  if (Array.from(e.dataTransfer?.types || []).includes('Files')) {
+    e.preventDefault();
+  }
+});
+window.addEventListener('dragleave', () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) composerSurface.classList.remove('drag-over');
+});
+window.addEventListener('drop', (e) => {
+  dragDepth = 0;
+  composerSurface.classList.remove('drag-over');
+  if (e.dataTransfer?.files?.length) {
+    e.preventDefault();
+    void addFilesToPending(e.dataTransfer.files);
   }
 });
 

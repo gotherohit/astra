@@ -1,8 +1,9 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { loadAttachmentFromPath, MAX_ATTACHMENTS_PER_TURN } from './attachments.js';
 import { isPathInsideWorkspace, resolveToolPath } from './tools/pathUtils.js';
+import type { Attachment } from './types.js';
 
-const MAX_MENTION_FILE_CHARS = 12_000;
 const MAX_WORKSPACE_FILES = 300;
 const IGNORED_DIRS = new Set([
 	'node_modules',
@@ -88,22 +89,27 @@ export interface ExpandedMentions {
 	prompt: string;
 	attachedFiles: string[];
 	missingFiles: string[];
+	/** Binary multimodal attachments (images, PDFs) discovered via @mentions. */
+	attachments: Attachment[];
 }
 
 /**
- * Resolves `@path/to/file` tokens in a user prompt into attached workspace file blocks.
+ * Resolves `@path/to/file` and `@"path with spaces/file.png"` tokens in a user prompt
+ * into attached workspace text blocks or binary multimodal attachments (images, PDFs).
  * Strictly restricted to files inside `cwd` for security.
  */
 export function expandFileMentions(prompt: string, cwd: string): ExpandedMentions {
-	const regex = /(?:^|\s)@([A-Za-z0-9_./\\-]+)/g;
+	const regex = /(?:^|\s)@(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_./\\-]+))/g;
 	const seen = new Set<string>();
 	const attachedFiles: string[] = [];
 	const missingFiles: string[] = [];
 	const blocks: string[] = [];
+	const attachments: Attachment[] = [];
 
 	let match: RegExpExecArray | null;
 	while ((match = regex.exec(prompt)) !== null) {
-		const rawRef = (match[1] ?? '').replace(/[.,;:!?)]+$/, '');
+		const quoted = match[1] ?? match[2];
+		const rawRef = quoted !== undefined ? quoted.trim() : (match[3] ?? '').replace(/[.,;:!?)]+$/, '');
 		if (rawRef === '' || seen.has(rawRef)) continue;
 		seen.add(rawRef);
 
@@ -113,8 +119,8 @@ export function expandFileMentions(prompt: string, cwd: string): ExpandedMention
 			continue;
 		}
 		if (!existsSync(abs)) {
-			// Only treat tokens containing a path separator or file extension as file mentions
-			if (rawRef.includes('/') || rawRef.includes('\\') || rawRef.includes('.')) {
+			// Only treat tokens containing a path separator, extension, or explicit quotes as file mentions
+			if (quoted !== undefined || rawRef.includes('/') || rawRef.includes('\\') || rawRef.includes('.')) {
 				missingFiles.push(rawRef);
 			}
 			continue;
@@ -123,26 +129,35 @@ export function expandFileMentions(prompt: string, cwd: string): ExpandedMention
 		try {
 			const st = statSync(abs);
 			if (!st.isFile()) continue;
-			const raw = readFileSync(abs, 'utf-8');
-			const clipped =
-				raw.length > MAX_MENTION_FILE_CHARS
-					? `${raw.slice(0, MAX_MENTION_FILE_CHARS)}\n… [truncated from ${raw.length} chars]`
-					: raw;
+			if (attachedFiles.length >= MAX_ATTACHMENTS_PER_TURN) {
+				missingFiles.push(`${rawRef} (max ${MAX_ATTACHMENTS_PER_TURN} attachments per turn)`);
+				continue;
+			}
 			const rel = relative(cwd, abs).replace(/\\/g, '/');
+			const loaded = loadAttachmentFromPath(abs, rel);
+			if (!loaded.ok) {
+				missingFiles.push(`${rel} (${loaded.reason})`);
+				continue;
+			}
 			attachedFiles.push(rel);
-			blocks.push(`<file path="${rel}">\n${clipped}\n</file>`);
+			if (loaded.attachment.kind === 'text') {
+				blocks.push(`<file path="${rel}">\n${loaded.attachment.text ?? ''}\n</file>`);
+			} else {
+				attachments.push(loaded.attachment);
+			}
 		} catch {
 			missingFiles.push(rawRef);
 		}
 	}
 
 	if (blocks.length === 0) {
-		return { prompt, attachedFiles, missingFiles };
+		return { prompt, attachedFiles, missingFiles, attachments };
 	}
 
 	return {
 		prompt: `${prompt}\n\n[Attached workspace files from @mentions]\n${blocks.join('\n\n')}`,
 		attachedFiles,
 		missingFiles,
+		attachments,
 	};
 }

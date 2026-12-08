@@ -200,6 +200,7 @@ export class AstraAgent {
 
 		const messages = buildBoundedMessages(input.conversationHistory, input.prompt, {
 			compactedSummary: input.compactedSummary,
+			attachments: input.attachments,
 		});
 
 		const segments: Segment[] = [];

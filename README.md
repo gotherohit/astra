@@ -22,9 +22,9 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - Supports **local stdio MCP servers** (`command`, `args`, `env`) and **local/remote HTTP & HTTPS MCP connectors** (modern Streamable HTTP with automatic SSE fallback + Bearer/`${ENV_VAR}` headers).
   - Standard `mcpServers` JSON format in `~/.astra/mcp.json` (global) and `<workspace>/.astra/mcp.json` (project-scoped overrides).
   - Manage, add, enable/disable, or reload connectors interactively with `/mcp` — all MCP tools run through Astra's permission prompt and work across every LLM provider.
-- **Agent Skills (`SKILL.md`), `@file` Mentions & Unified Form Dialogs**
+- **Agent Skills (`SKILL.md`), Multimodal File Attachments (`@file`, Images, PDFs) & Unified Form Dialogs**
   - Discovers `SKILL.md` skills from `~/.astra/skills/`, `~/.agents/skills/`, and `<workspace>/.astra/skills/` (compatible with Claude Code / Agent Skills format).
-  - Typing `/` opens a live filterable command & skill dropdown; typing `@` opens a live workspace file picker to attach file context cleanly into any prompt.
+  - Typing `/` opens a live filterable command & skill dropdown; typing `@` attaches workspace files across **images** (`.png`, `.jpg`, `.webp`, `.gif`), **PDFs** (`.pdf`), and **text/code/data** (`.txt`, `.md`, `.csv`, `.py`, `.ts`, `.json`, `.yaml`, `.sql`, etc.) — including quoted paths with spaces (`@"sales report.csv"`) and one-shot `astra -p "explain @chart.png"`.
   - All-in-one single-screen form popups for `/config` and `/mcp` (switch fields with `↑/↓`/`Tab`, cycle options with `←/→`, edit any field freely before saving).
   - Automatic file checkpoints before every `edit`/`write` — revert the last agent turn anytime with `/undo`, inspect changes with `/diff`, or run one-shot scripts with `astra -p "..."`.
 - **Permission & Safety Gate**
@@ -38,7 +38,7 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - Automatic loading of workspace instructions (`ASTRA.md`, `CLAUDE.md`, or `GEMINI.md`).
 - **Built-in Local Web Studio UI (`astra ui`)**
   - Launch a full Dark/Light studio UI in your browser on Windows, macOS, or Linux via `astra ui` (no separate installer or signing required).
-  - Calm Sessions-focused sidebar with unified tabbed **Settings** (**Models** · **MCP** · **Skills** · **General**), a single `+` composer quick-menu aligned with CLI `@file` and `/skill` syntax, topbar syntax-colored **Git Diff** + **Undo**, and **per-turn `Restore before this turn`** file rollback.
+  - Calm Sessions-focused sidebar with unified tabbed **Settings** (**Models** · **MCP** · **Skills** · **General**), a single `+` composer menu (`Upload file or image`, `@file`, `/skill`), drag-and-drop & `Ctrl+V` screenshot paste with live preview chips, topbar syntax-colored **Git Diff** + **Undo**, and **per-turn `Restore before this turn`** file rollback.
   - Shares the exact same `AstraAgent`, `~/.astra/` sessions, providers (incl. GCP Vertex ADC), MCP connectors, skills, checkpoints, and `/compact` as the CLI — and updates in lockstep via `astra update`.
   - Secured strictly on `127.0.0.1` with a per-launch 256-bit auth token (`HttpOnly; SameSite=Strict` cookie) plus Host/Origin checks.
 - **Built-in Update Check, Self-Update & Self-Uninstall**

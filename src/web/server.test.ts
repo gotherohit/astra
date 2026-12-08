@@ -133,5 +133,21 @@ describe('Astra Web UI server security & API', () => {
 			body: JSON.stringify({ checkpointId: 'nonexistent-ckpt-id' }),
 		});
 		expect(unknownId.status).toBe(404);
+
+		const badBinaryUpload = await fetch(`${handle.url}api/chat`, {
+			method: 'POST',
+			headers,
+			body: JSON.stringify({
+				prompt: 'Check this',
+				attachments: [
+					{
+						name: 'archive.zip',
+						mediaType: 'application/zip',
+						base64: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]).toString('base64'),
+					},
+				],
+			}),
+		});
+		expect(badBinaryUpload.status).toBe(400);
 	});
 });
