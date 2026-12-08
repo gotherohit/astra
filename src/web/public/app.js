@@ -5,6 +5,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   snapshot: null,
   configData: null,
+  activeSettingsTab: 'models',
   liveText: '',
   liveSegments: [],
   runStartedAt: 0,
@@ -21,10 +22,10 @@ const CUSTOM_LOC = '__custom_loc__';
 const THEME_KEY = 'astra_studio_theme';
 
 const SLASH_COMMANDS = [
-  { cmd: '/config', desc: 'Open Provider & Model configuration' },
-  { cmd: '/mcp', desc: 'Manage local stdio & HTTP/HTTPS MCP connectors' },
-  { cmd: '/skills', desc: 'Browse or create SKILL.md workflows' },
-  { cmd: '/diff', desc: 'Inspect workspace git status & diff' },
+  { cmd: '/config', desc: 'Open Settings → Models' },
+  { cmd: '/mcp', desc: 'Open Settings → MCP Connectors' },
+  { cmd: '/skills', desc: 'Open Settings → Agent Skills' },
+  { cmd: '/diff', desc: 'Inspect workspace git diff' },
   { cmd: '/undo', desc: 'Revert file edits from the last agent turn' },
   { cmd: '/compact', desc: 'Compact older turns into structured working memory' },
   { cmd: '/new', desc: 'Start a fresh session (keeps prior session saved)' },
@@ -64,7 +65,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
 }
 
 async function api(path, options = {}) {
@@ -122,7 +123,6 @@ function renderMarkdown(raw) {
       continue;
     }
 
-    // Simple GFM table support
     if (
       line.includes('|') &&
       i + 1 < lines.length &&
@@ -131,7 +131,7 @@ function renderMarkdown(raw) {
       closeList();
       const splitRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim()));
       const headers = splitRow(line);
-      i++; // skip separator line
+      i++;
       const rows = [];
       while (i + 1 < lines.length && lines[i + 1].includes('|') && lines[i + 1].trim() !== '') {
         rows.push(splitRow(lines[++i]));
@@ -243,6 +243,18 @@ function renderSegmentsHTML(segments) {
   return cards.join('');
 }
 
+function renderColoredDiff(patchText) {
+  const lines = String(patchText || '').split(/\r?\n/);
+  return lines.map((line) => {
+    let cls = '';
+    if (line.startsWith('diff --git') || line.startsWith('--- ') || line.startsWith('+++ ')) cls = ' file';
+    else if (line.startsWith('@@')) cls = ' hunk';
+    else if (line.startsWith('+')) cls = ' add';
+    else if (line.startsWith('-')) cls = ' del';
+    return `<div class="diff-line${cls}">${esc(line || ' ')}</div>`;
+  }).join('');
+}
+
 function scrollToBottom() {
   const sc = $('chatScroll');
   sc.scrollTop = sc.scrollHeight;
@@ -266,11 +278,11 @@ function renderSnapshot(snap) {
   if (snap.model.providerId && snap.model.modelId) {
     pill.classList.remove('unconfigured');
     $('activeModelLabel').textContent = `${snap.model.providerId}/${snap.model.modelId}`;
-    $('navProviderPill').textContent = snap.model.providerId;
+    $('settingsMetaPill').textContent = snap.model.providerId;
   } else {
     pill.classList.add('unconfigured');
     $('activeModelLabel').textContent = 'Configure Provider';
-    $('navProviderPill').textContent = 'setup';
+    $('settingsMetaPill').textContent = 'setup';
   }
 
   // Vertex GCP chip
@@ -296,16 +308,21 @@ function renderSnapshot(snap) {
   $('undoBadge').textContent = String(snap.undoCount);
   $('undoBadge').classList.toggle('hidden', snap.undoCount === 0);
 
-  // Nav counts
+  // Settings tab badges & General tab status
   const mcpConnected = (snap.mcpStatuses || []).filter((s) => s.state === 'connected').length;
-  $('navMcpPill').textContent = `${mcpConnected}/${(snap.mcpStatuses || []).length}`;
-  $('navSkillsPill').textContent = String((snap.skills || []).length);
+  $('tabMcpCount').textContent = `${mcpConnected}/${(snap.mcpStatuses || []).length}`;
+  $('tabSkillsCount').textContent = String((snap.skills || []).length);
+  const allowed = snap.sessionAllowedTools || [];
+  $('sessionPermsLabel').textContent = allowed.length
+    ? `Allowed for this session: ${allowed.join(', ')}`
+    : 'No tools are currently session-approved';
 
   // Update banner
   const upd = snap.updateStatus;
   if (upd && upd.status === 'update-available') {
     $('updateBannerText').textContent = `v${upd.latestVersion} available`;
     $('updateBanner').classList.remove('hidden');
+    $('generalUpdateLabel').textContent = `Update available: v${upd.currentVersion} → v${upd.latestVersion} — run "astra update"`;
   } else {
     $('updateBanner').classList.add('hidden');
   }
@@ -315,7 +332,7 @@ function renderSnapshot(snap) {
   $('sessionsCount').textContent = String(sessions.length);
   const sList = $('sessionsList');
   if (sessions.length === 0) {
-    sList.innerHTML = '<div class="sessions-empty">Conversations in this workspace will appear here — shared with Astra CLI.</div>';
+    sList.innerHTML = '<div class="sessions-empty">Conversations in this workspace appear here — shared with Astra CLI.</div>';
   } else {
     sList.innerHTML = sessions.map((s) => {
       const active = s.id === snap.session.id ? ' active' : '';
@@ -333,6 +350,12 @@ function renderSnapshot(snap) {
     }).join('');
   }
 
+  // Checkpoint map by turnId for per-turn "Restore before this turn"
+  const ckptByTurn = new Map();
+  for (const ck of snap.checkpoints || []) {
+    if (ck.turnId) ckptByTurn.set(ck.turnId, ck);
+  }
+
   // Turns
   const turns = snap.session?.turns || [];
   $('welcomeView').classList.toggle('hidden', turns.length > 0 || snap.isRunning);
@@ -340,6 +363,14 @@ function renderSnapshot(snap) {
     const metaParts = [];
     if (t.usage?.totalTokens) metaParts.push(`${t.usage.totalTokens.toLocaleString()} tok`);
     if (t.durationMs) metaParts.push(`${(t.durationMs / 1000).toFixed(1)}s`);
+    const ck = ckptByTurn.get(t.id);
+    const restoreBtn = ck
+      ? `<button type="button" class="foot-btn restore" data-restore-ckpt="${esc(ck.id)}" data-file-count="${ck.fileCount}" title="Revert file changes from this turn and any later turns">` +
+          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>` +
+          `Restore before this turn (${ck.fileCount} file${ck.fileCount === 1 ? '' : 's'})` +
+        `</button>`
+      : '';
+
     return (
       `<div class="turn">` +
         `<div class="msg-user-wrap"><div class="msg-user">${esc(t.userPrompt)}</div></div>` +
@@ -349,7 +380,8 @@ function renderSnapshot(snap) {
             `<div class="segments">${renderSegmentsHTML(t.segments)}</div>` +
             `<div class="markdown">${renderMarkdown(t.agentResponse)}</div>` +
             `<div class="turn-foot">` +
-              `<button type="button" class="copy-turn-btn" data-copy-turn="${idx}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy</button>` +
+              `<button type="button" class="foot-btn" data-copy-turn="${idx}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy</button>` +
+              restoreBtn +
               (metaParts.length ? `<span>${metaParts.join(' · ')}</span>` : '') +
             `</div>` +
           `</div>` +
@@ -469,6 +501,7 @@ function connectEvents() {
       state.snapshot.session.turns.push(data.turn);
       state.snapshot.session.usage = data.usage;
       state.snapshot.undoCount = data.undoCount;
+      if (data.checkpoints) state.snapshot.checkpoints = data.checkpoints;
       state.snapshot.sessions = data.sessions;
       if (data.workspaceFiles) state.snapshot.workspaceFiles = data.workspaceFiles;
       state.snapshot.session.compactedSummary = data.compactedSummary;
@@ -484,9 +517,16 @@ function connectEvents() {
   });
 }
 
-// ---------- Modals ----------
+// ---------- Modals & Settings Tabs ----------
+
+function closePlusMenu() {
+  $('plusMenu').classList.add('hidden');
+  $('plusBtn').classList.remove('open');
+  $('plusBtn').setAttribute('aria-expanded', 'false');
+}
 
 function openModal(modalId) {
+  closePlusMenu();
   $('modalBackdrop').classList.remove('hidden');
   document.querySelectorAll('.modal').forEach((m) => m.classList.add('hidden'));
   $(modalId).classList.remove('hidden');
@@ -497,7 +537,19 @@ function closeModals() {
   document.querySelectorAll('.modal').forEach((m) => m.classList.add('hidden'));
 }
 
-async function openConfigModal() {
+function switchSettingsTab(tab) {
+  state.activeSettingsTab = tab;
+  document.querySelectorAll('.tab-btn[data-tab]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === tab);
+  });
+  document.querySelectorAll('.tab-panel').forEach((p) => {
+    p.classList.toggle('hidden', p.id !== `tab-${tab}`);
+  });
+  if (tab === 'mcp') renderMcpList(state.snapshot?.mcpStatuses || []);
+  if (tab === 'skills') renderSkillsList(state.snapshot?.skills || []);
+}
+
+async function openSettingsModal(tab = 'models') {
   try {
     const data = await api('/api/config');
     state.configData = data;
@@ -512,7 +564,12 @@ async function openConfigModal() {
     pSel.value = activePid;
     populateConfigFields(activePid);
     $('cfgError').classList.add('hidden');
-    openModal('configModal');
+    $('mcpError').classList.add('hidden');
+    $('skillError').classList.add('hidden');
+    renderMcpList(state.snapshot?.mcpStatuses || []);
+    renderSkillsList(state.snapshot?.skills || []);
+    switchSettingsTab(tab);
+    openModal('settingsModal');
   } catch (err) {
     showToast(err.message);
   }
@@ -638,42 +695,51 @@ function renderMcpList(servers) {
   }).join('');
 }
 
-function openMcpModal() {
-  renderMcpList(state.snapshot?.mcpStatuses || []);
-  $('mcpError').classList.add('hidden');
-  openModal('mcpModal');
-}
-
-function openSkillsModal() {
+function renderSkillsList(skills) {
   const list = $('skillsList');
-  const skills = state.snapshot?.skills || [];
-  if (skills.length === 0) {
-    list.innerHTML = '<div style="font-size:13px;color:var(--dim)">No skills found yet. Create one below to scaffold a SKILL.md workflow.</div>';
-  } else {
-    list.innerHTML = skills.map((s) => (
-      `<div class="list-row">` +
-        `<div class="list-row-info">` +
-          `<div class="list-row-title">/${esc(s.name)} <span class="side-badge">${esc(s.scope)}</span></div>` +
-          `<div class="list-row-sub">${esc(s.description)}</div>` +
-        `</div>` +
-        `<div class="list-row-actions">` +
-          `<button type="button" class="btn small primary" data-use-skill="${esc(s.name)}">Use</button>` +
-        `</div>` +
-      `</div>`
-    )).join('');
+  if (!skills || skills.length === 0) {
+    list.innerHTML = '<div style="font-size:13px;color:var(--dim)">No skills discovered yet. Create one below to scaffold a SKILL.md workflow.</div>';
+    return;
   }
-  $('skillError').classList.add('hidden');
-  openModal('skillsModal');
+  list.innerHTML = skills.map((s) => (
+    `<div class="list-row">` +
+      `<div class="list-row-info">` +
+        `<div class="list-row-title">/${esc(s.name)} <span class="side-badge">${esc(s.scope)}</span></div>` +
+        `<div class="list-row-sub">${esc(s.description)}</div>` +
+      `</div>` +
+      `<div class="list-row-actions">` +
+        `<button type="button" class="btn small primary" data-use-skill="${esc(s.name)}">Use</button>` +
+      `</div>` +
+    `</div>`
+  )).join('');
 }
 
 async function openDiffModal() {
-  $('diffOutput').textContent = 'Loading git diff…';
+  $('diffStatus').classList.add('hidden');
+  $('diffOutput').innerHTML = '<div class="diff-empty">Loading git diff…</div>';
   openModal('diffModal');
   try {
     const res = await api('/api/diff');
-    $('diffOutput').textContent = res.diff || '(clean working tree)';
+    const d = res.detailed;
+    if (d && d.error) {
+      $('diffOutput').innerHTML = `<div class="diff-empty">${esc(d.error)}</div>`;
+      return;
+    }
+    if (d && d.clean) {
+      $('diffOutput').innerHTML = '<div class="diff-empty">Working tree is clean — no uncommitted changes.</div>';
+      return;
+    }
+    if (d && d.status) {
+      $('diffStatus').textContent = d.status;
+      $('diffStatus').classList.remove('hidden');
+    }
+    if (d && d.patch) {
+      $('diffOutput').innerHTML = renderColoredDiff(d.patch);
+    } else {
+      $('diffOutput').innerHTML = `<div class="diff-empty">${esc(res.diff || 'Untracked files only — see status above.')}</div>`;
+    }
   } catch (err) {
-    $('diffOutput').textContent = `Error: ${err.message}`;
+    $('diffOutput').innerHTML = `<div class="diff-empty">Error: ${esc(err.message)}</div>`;
   }
 }
 
@@ -783,10 +849,11 @@ async function sendPrompt() {
   if (!raw || state.snapshot?.isRunning) return;
 
   hidePopup();
+  closePlusMenu();
 
-  if (raw === '/config') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openConfigModal(); return; }
-  if (raw === '/mcp') { input.value = ''; autoResizeInput(); updateSendEnabled(); openMcpModal(); return; }
-  if (raw === '/skills') { input.value = ''; autoResizeInput(); updateSendEnabled(); openSkillsModal(); return; }
+  if (raw === '/config') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('models'); return; }
+  if (raw === '/mcp') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('mcp'); return; }
+  if (raw === '/skills') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('skills'); return; }
   if (raw === '/diff') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openDiffModal(); return; }
   if (raw === '/new' || raw === '/clear') {
     input.value = ''; autoResizeInput(); updateSendEnabled();
@@ -824,6 +891,23 @@ async function handleUndo() {
   try {
     const res = await api('/api/undo', { method: 'POST' });
     showToast(`Reverted "${res.label}" (${res.restored.length} restored, ${res.removed.length} removed)`);
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function handleRestoreBeforeTurn(checkpointId) {
+  if (!confirm('Restore workspace files to their state right before this turn? Any file edits from this turn and later turns will be reverted.')) {
+    return;
+  }
+  try {
+    const res = await api('/api/checkpoints/restore', {
+      method: 'POST',
+      body: JSON.stringify({ checkpointId }),
+    });
+    showToast(
+      `Rolled back ${res.revertedCount} turn${res.revertedCount === 1 ? '' : 's'} (${res.restored.length} restored, ${res.removed.length} removed)`
+    );
   } catch (err) {
     showToast(err.message);
   }
@@ -880,15 +964,34 @@ $('themeToggleBtn').addEventListener('click', () => {
   applyTheme(cur === 'light' ? 'dark' : 'light');
 });
 
-$('openConfigBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); void openConfigModal(); });
-$('modelPillBtn').addEventListener('click', () => void openConfigModal());
-$('openMcpBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); openMcpModal(); });
-$('openSkillsBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); openSkillsModal(); });
-$('openDiffBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); void openDiffModal(); });
+$('openSettingsBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); void openSettingsModal('models'); });
+$('modelPillBtn').addEventListener('click', () => void openSettingsModal('models'));
+$('openDiffBtn').addEventListener('click', () => void openDiffModal());
+$('refreshDiffBtn').addEventListener('click', () => void openDiffModal());
 $('undoBtn').addEventListener('click', () => void handleUndo());
 $('compactBtn').addEventListener('click', () => void handleCompact());
 
-$('insertFileBtn').addEventListener('click', () => {
+// Settings tab switching
+document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => switchSettingsTab(btn.dataset.tab));
+});
+
+// Composer + button popover
+$('plusBtn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const opening = $('plusMenu').classList.contains('hidden');
+  $('plusMenu').classList.toggle('hidden', !opening);
+  $('plusBtn').classList.toggle('open', opening);
+  $('plusBtn').setAttribute('aria-expanded', String(opening));
+});
+document.addEventListener('click', (e) => {
+  if (!$('plusMenu').contains(e.target) && !$('plusBtn').contains(e.target)) {
+    closePlusMenu();
+  }
+});
+
+$('plusAttachFile').addEventListener('click', () => {
+  closePlusMenu();
   const input = $('promptInput');
   const prefix = input.value && !input.value.endsWith(' ') ? ' @' : '@';
   input.value += prefix;
@@ -897,12 +1000,23 @@ $('insertFileBtn').addEventListener('click', () => {
   updateAutocomplete();
 });
 
-$('insertSlashBtn').addEventListener('click', () => {
+$('plusInsertSkill').addEventListener('click', () => {
+  closePlusMenu();
   const input = $('promptInput');
   input.value = '/';
   input.focus();
   updateSendEnabled();
   updateAutocomplete();
+});
+
+$('plusOpenSettings').addEventListener('click', () => {
+  closePlusMenu();
+  void openSettingsModal('models');
+});
+
+$('resetPermsBtn').addEventListener('click', async () => {
+  await api('/api/permissions/reset', { method: 'POST' });
+  showToast('Cleared session-approved permissions');
 });
 
 $('checkUpdateBtn').addEventListener('click', async () => {
@@ -921,7 +1035,6 @@ $('checkUpdateBtn').addEventListener('click', async () => {
   }
 });
 
-// Effort segmented buttons
 $('effortWrap').addEventListener('click', async (e) => {
   const btn = e.target.closest('.seg-btn[data-effort]');
   if (!btn) return;
@@ -940,22 +1053,19 @@ $('permAllowOnceBtn').addEventListener('click', () => void resolvePermission('al
 $('permAllowSessionBtn').addEventListener('click', () => void resolvePermission('allow-session'));
 $('permDenyBtn').addEventListener('click', () => void resolvePermission('deny'));
 
-// Welcome starter cards
+// Welcome quick chips
 $('welcomeView').addEventListener('click', (e) => {
-  const card = e.target.closest('.starter-card');
-  if (!card) return;
-  if (card.dataset.action === 'config') void openConfigModal();
-  else if (card.dataset.action === 'mcp') openMcpModal();
-  else if (card.dataset.action === 'skills') openSkillsModal();
-  else if (card.dataset.prompt) {
+  const chip = e.target.closest('.quick-chip');
+  if (!chip) return;
+  if (chip.dataset.prompt) {
     const input = $('promptInput');
-    input.value = card.dataset.prompt;
+    input.value = chip.dataset.prompt;
     autoResizeInput();
     updateSendEnabled();
     input.focus();
-  } else if (card.dataset.insert) {
+  } else if (chip.dataset.insert) {
     const input = $('promptInput');
-    input.value = card.dataset.insert;
+    input.value = chip.dataset.insert;
     input.focus();
     updateSendEnabled();
     updateAutocomplete();
@@ -987,7 +1097,7 @@ $('sessionsList').addEventListener('click', async (e) => {
   }
 });
 
-// Copy code & copy response buttons
+// Chat actions: copy code, copy turn, per-turn Restore
 $('chatScroll').addEventListener('click', async (e) => {
   const codeBtn = e.target.closest('.copy-code-btn');
   if (codeBtn) {
@@ -1007,6 +1117,11 @@ $('chatScroll').addEventListener('click', async (e) => {
       await navigator.clipboard.writeText(text);
       showToast('Copied response to clipboard');
     } catch { showToast('Copy failed'); }
+    return;
+  }
+  const restoreBtn = e.target.closest('[data-restore-ckpt]');
+  if (restoreBtn) {
+    void handleRestoreBeforeTurn(restoreBtn.dataset.restoreCkpt);
   }
 });
 
@@ -1089,7 +1204,7 @@ $('modalBackdrop').addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    void openConfigModal();
+    void openSettingsModal('models');
     return;
   }
   if (e.altKey && e.key.toLowerCase() === 'n' && !state.snapshot?.isRunning) {
@@ -1098,7 +1213,9 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
-    if (!$('modalBackdrop').classList.contains('hidden')) {
+    if (!$('plusMenu').classList.contains('hidden')) {
+      closePlusMenu();
+    } else if (!$('modalBackdrop').classList.contains('hidden')) {
       closeModals();
     } else if (state.snapshot?.isRunning) {
       void api('/api/cancel', { method: 'POST' });
@@ -1106,7 +1223,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Config modal interactions
+// Config form
 $('cfgProvider').addEventListener('change', (e) => populateConfigFields(e.target.value));
 $('cfgModel').addEventListener('change', (e) => {
   $('cfgCustomModelWrap').classList.toggle('hidden', e.target.value !== CUSTOM_MODEL);
@@ -1143,7 +1260,7 @@ $('configForm').addEventListener('submit', async (e) => {
   }
 });
 
-// MCP modal interactions
+// MCP form & list
 $('mcpTransport').addEventListener('change', (e) => {
   const isStdio = e.target.value === 'stdio';
   $('mcpHttpFields').classList.toggle('hidden', isStdio);
@@ -1206,7 +1323,7 @@ $('mcpReloadBtn').addEventListener('click', async () => {
   showToast('MCP servers reloaded');
 });
 
-// Skills modal interactions
+// Skills list & create
 $('skillsList').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-use-skill]');
   if (!btn) return;
@@ -1228,7 +1345,7 @@ $('skillCreateForm').addEventListener('submit', async (e) => {
     });
     $('newSkillName').value = '';
     showToast(`Created skill at ${res.skill.filePath}`);
-    openSkillsModal();
+    renderSkillsList(state.snapshot?.skills || []);
   } catch (err) {
     $('skillError').textContent = err.message;
     $('skillError').classList.remove('hidden');
@@ -1238,7 +1355,6 @@ $('skillCreateForm').addEventListener('submit', async (e) => {
 $('skillsReloadBtn').addEventListener('click', async () => {
   const res = await api('/api/skills/reload', { method: 'POST' });
   showToast(`Reloaded ${res.count} skill(s)`);
-  openSkillsModal();
 });
 
 // ---------- Boot ----------

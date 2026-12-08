@@ -31,11 +31,24 @@ export function parseSkillMarkdown(
 		const frontmatter = fmMatch[1] ?? '';
 		body = (fmMatch[2] ?? '').trim();
 
-		for (const line of frontmatter.split('\n')) {
+		const fmLines = frontmatter.split('\n');
+		for (let i = 0; i < fmLines.length; i++) {
+			const line = fmLines[i] ?? '';
+			if (/^\s/.test(line)) continue;
 			const colonIdx = line.indexOf(':');
 			if (colonIdx === -1) continue;
 			const key = line.slice(0, colonIdx).trim().toLowerCase();
 			let val = line.slice(colonIdx + 1).trim();
+			// Support YAML block scalars (> / >- / | / |-) for multiline descriptions
+			if (/^[>|][+-]?$/.test(val)) {
+				const parts: string[] = [];
+				while (i + 1 < fmLines.length && (/^\s+/.test(fmLines[i + 1] ?? '') || (fmLines[i + 1] ?? '').trim() === '')) {
+					i++;
+					const trimmed = (fmLines[i] ?? '').trim();
+					if (trimmed !== '') parts.push(trimmed);
+				}
+				val = parts.join(' ').trim();
+			}
 			// Strip optional surrounding quotes
 			if (
 				(val.startsWith('"') && val.endsWith('"')) ||

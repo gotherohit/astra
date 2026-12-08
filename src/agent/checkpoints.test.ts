@@ -46,4 +46,49 @@ describe('CheckpointManager (/undo)', () => {
 		expect(cm.getCount()).toBe(0);
 		expect(cm.undoLast()).toBeNull();
 	});
+
+	test('restoreBeforeCheckpoint rolls back multiple turns in reverse order cleanly', () => {
+		const fileA = join(workdir, 'a.ts');
+		const fileB = join(workdir, 'b.ts');
+		writeFileSync(fileA, 'v0\n', 'utf-8');
+
+		const cm = new CheckpointManager();
+
+		// Turn 1 edits fileA -> v1
+		cm.beginTurn('Turn 1');
+		cm.recordBeforeWrite(fileA);
+		writeFileSync(fileA, 'v1\n', 'utf-8');
+		const ck1 = cm.commitTurn()!;
+		cm.tagLatestTurn('turn-1');
+
+		// Turn 2 edits fileA -> v2 and creates fileB
+		cm.beginTurn('Turn 2');
+		cm.recordBeforeWrite(fileA);
+		writeFileSync(fileA, 'v2\n', 'utf-8');
+		cm.recordBeforeWrite(fileB);
+		writeFileSync(fileB, 'created-in-2\n', 'utf-8');
+		const ck2 = cm.commitTurn()!;
+		cm.tagLatestTurn('turn-2');
+
+		// Turn 3 edits fileA -> v3 and fileB -> modified-in-3
+		cm.beginTurn('Turn 3');
+		cm.recordBeforeWrite(fileA);
+		writeFileSync(fileA, 'v3\n', 'utf-8');
+		cm.recordBeforeWrite(fileB);
+		writeFileSync(fileB, 'modified-in-3\n', 'utf-8');
+		cm.commitTurn();
+		cm.tagLatestTurn('turn-3');
+
+		expect(ck1.turnId).toBe('turn-1');
+		expect(ck2.turnId).toBe('turn-2');
+		expect(cm.getCount()).toBe(3);
+
+		// Restore before Turn 2 -> undoes Turn 3 and Turn 2, preserves Turn 1!
+		const res = cm.restoreBeforeCheckpoint(ck2.id);
+		expect(res).not.toBeNull();
+		expect(res?.revertedCount).toBe(2);
+		expect(readFileSync(fileA, 'utf-8')).toBe('v1\n');
+		expect(existsSync(fileB)).toBe(false);
+		expect(cm.getCount()).toBe(1);
+	});
 });

@@ -94,4 +94,44 @@ describe('Astra Web UI server security & API', () => {
 			expect(p.apiKey).toBeUndefined();
 		}
 	});
+
+	test('exposes detailed git diff payload and validates per-turn checkpoint restore', async () => {
+		handle = await startAstraWebServer({
+			skipMcpConnect: true,
+			skipUpdateCheck: true,
+		});
+		const headers = {
+			Authorization: `Bearer ${handle.token}`,
+			'Content-Type': 'application/json',
+		};
+
+		const stateRes = await fetch(`${handle.url}api/state`, { headers });
+		expect(stateRes.status).toBe(200);
+		const snap = (await stateRes.json()) as { checkpoints: unknown[] };
+		expect(Array.isArray(snap.checkpoints)).toBe(true);
+
+		const diffRes = await fetch(`${handle.url}api/diff`, { headers });
+		expect(diffRes.status).toBe(200);
+		const diffJson = (await diffRes.json()) as {
+			diff: string;
+			detailed: { isGitRepo: boolean; clean: boolean; status: string; patch: string };
+		};
+		expect(typeof diffJson.diff).toBe('string');
+		expect(typeof diffJson.detailed.isGitRepo).toBe('boolean');
+		expect(typeof diffJson.detailed.patch).toBe('string');
+
+		const missingId = await fetch(`${handle.url}api/checkpoints/restore`, {
+			method: 'POST',
+			headers,
+			body: JSON.stringify({}),
+		});
+		expect(missingId.status).toBe(400);
+
+		const unknownId = await fetch(`${handle.url}api/checkpoints/restore`, {
+			method: 'POST',
+			headers,
+			body: JSON.stringify({ checkpointId: 'nonexistent-ckpt-id' }),
+		});
+		expect(unknownId.status).toBe(404);
+	});
 });

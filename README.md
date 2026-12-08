@@ -37,8 +37,9 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - Per-folder session history saved automatically in `~/.astra/sessions/` — resume any past session in a workspace via `/resume` or `astra --resume`, plus persistent Up/Down prompt history in `~/.astra/history.json`.
   - Automatic loading of workspace instructions (`ASTRA.md`, `CLAUDE.md`, or `GEMINI.md`).
 - **Built-in Local Web Studio UI (`astra ui`)**
-  - Launch a full dark studio UI in your browser on Windows, macOS, or Linux via `astra ui` (no separate installer or signing required).
-  - Shares the exact same `AstraAgent`, `~/.astra/` sessions, providers (incl. GCP Vertex ADC), MCP connectors, skills, `@file` mentions, `/undo` checkpoints, `/diff`, and `/compact` as the CLI — and updates in lockstep via `astra update`.
+  - Launch a full Dark/Light studio UI in your browser on Windows, macOS, or Linux via `astra ui` (no separate installer or signing required).
+  - Calm Sessions-focused sidebar with unified tabbed **Settings** (**Models** · **MCP** · **Skills** · **General**), a single `+` composer quick-menu aligned with CLI `@file` and `/skill` syntax, topbar syntax-colored **Git Diff** + **Undo**, and **per-turn `Restore before this turn`** file rollback.
+  - Shares the exact same `AstraAgent`, `~/.astra/` sessions, providers (incl. GCP Vertex ADC), MCP connectors, skills, checkpoints, and `/compact` as the CLI — and updates in lockstep via `astra update`.
   - Secured strictly on `127.0.0.1` with a per-launch 256-bit auth token (`HttpOnly; SameSite=Strict` cookie) plus Host/Origin checks.
 - **Built-in Update Check, Self-Update & Self-Uninstall**
   - Non-blocking background update check (24h cached) notifies you in the header when a newer version is available on npm.

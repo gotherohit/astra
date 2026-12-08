@@ -9,9 +9,18 @@ export interface FileSnapshot {
 
 export interface TurnCheckpoint {
 	id: string;
+	turnId?: string;
 	label: string;
 	timestamp: Date;
 	snapshots: FileSnapshot[];
+}
+
+export interface UndoResult {
+	checkpoint: TurnCheckpoint;
+	revertedCount: number;
+	restored: string[];
+	removed: string[];
+	errors: string[];
 }
 
 /**
@@ -84,36 +93,39 @@ export class CheckpointManager {
 		return [...this.history];
 	}
 
+	/**
+	 * Associates the most recently committed checkpoint with a UI/session turn ID
+	 * so users can trigger per-turn rollback ("Restore before this turn").
+	 */
+	tagLatestTurn(turnId: string): void {
+		const last = this.history[this.history.length - 1];
+		if (last && last.turnId === undefined) {
+			last.turnId = turnId;
+		}
+	}
+
 	clear(): void {
 		this.history.length = 0;
 		this.activeSnapshots = null;
 	}
 
-	/**
-	 * Reverts the most recent checkpointed turn: restores edited files and removes newly created ones.
-	 */
-	undoLast(): {
-		checkpoint: TurnCheckpoint;
-		restored: string[];
-		removed: string[];
-		errors: string[];
-	} | null {
-		const checkpoint = this.history.pop();
-		if (!checkpoint) return null;
-
-		const restored: string[] = [];
-		const removed: string[] = [];
-		const errors: string[] = [];
-
+	private applyRollback(
+		checkpoint: TurnCheckpoint,
+		restored: Set<string>,
+		removed: Set<string>,
+		errors: string[],
+	): void {
 		for (const snap of checkpoint.snapshots) {
 			try {
 				if (snap.existed && snap.content !== null) {
 					mkdirSync(dirname(snap.filePath), { recursive: true });
 					writeFileSync(snap.filePath, snap.content, 'utf-8');
-					restored.push(snap.filePath);
+					restored.add(snap.filePath);
+					removed.delete(snap.filePath);
 				} else if (!snap.existed && existsSync(snap.filePath)) {
 					rmSync(snap.filePath, { force: true });
-					removed.push(snap.filePath);
+					removed.add(snap.filePath);
+					restored.delete(snap.filePath);
 				}
 			} catch (err) {
 				errors.push(
@@ -121,7 +133,54 @@ export class CheckpointManager {
 				);
 			}
 		}
+	}
 
-		return { checkpoint, restored, removed, errors };
+	/**
+	 * Reverts the most recent checkpointed turn: restores edited files and removes newly created ones.
+	 */
+	undoLast(): UndoResult | null {
+		const checkpoint = this.history.pop();
+		if (!checkpoint) return null;
+
+		const restored = new Set<string>();
+		const removed = new Set<string>();
+		const errors: string[] = [];
+		this.applyRollback(checkpoint, restored, removed, errors);
+
+		return {
+			checkpoint,
+			revertedCount: 1,
+			restored: [...restored],
+			removed: [...removed],
+			errors,
+		};
+	}
+
+	/**
+	 * Reverts from the newest checkpoint backward up to and including `checkpointId`,
+	 * restoring workspace files to their exact state right before that turn ran.
+	 */
+	restoreBeforeCheckpoint(checkpointId: string): UndoResult | null {
+		const targetIdx = this.history.findIndex((c) => c.id === checkpointId);
+		if (targetIdx === -1) return null;
+
+		const target = this.history[targetIdx]!;
+		const toRevert = this.history.splice(targetIdx);
+		const restored = new Set<string>();
+		const removed = new Set<string>();
+		const errors: string[] = [];
+
+		// Roll back strictly in reverse chronological order
+		for (let i = toRevert.length - 1; i >= 0; i--) {
+			this.applyRollback(toRevert[i]!, restored, removed, errors);
+		}
+
+		return {
+			checkpoint: target,
+			revertedCount: toRevert.length,
+			restored: [...restored],
+			removed: [...removed],
+			errors,
+		};
 	}
 }

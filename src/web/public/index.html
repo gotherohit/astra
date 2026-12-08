@@ -11,7 +11,6 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- Reusable SVG symbols -->
   <svg class="svg-defs" aria-hidden="true">
     <defs>
       <linearGradient id="astraOrange" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -23,7 +22,6 @@
         <stop offset="100%" stop-color="#1E88E5" />
       </linearGradient>
       <symbol id="astra-emblem" viewBox="0 0 64 64">
-        <!-- Left hemisphere (warm MORE orange neural lobe + circuit pins) -->
         <path d="M30.2 12.5c-5.8 0-10.3 3.7-11.2 8.9-3.4 1.3-5.8 4.6-5.8 8.6 0 3.3 1.6 6.2 4.2 7.8-.2 5.4 4.1 10.2 9.8 10.2h3V12.5z" fill="url(#astraOrange)" />
         <g stroke="#FDBA74" stroke-width="1.6" stroke-linecap="round" opacity="0.85">
           <line x1="7.5" y1="25" x2="13.5" y2="25" />
@@ -38,7 +36,6 @@
           <path d="M20 29c2.4 0 4 1.5 4 3.5" />
           <path d="M25.5 41c-2.2-.8-3.8-2.4-3.8-4.5" />
         </g>
-        <!-- Right hemisphere (electric MORE blue neural lobe + circuit pins) -->
         <path d="M33.8 12.5c5.8 0 10.3 3.7 11.2 8.9 3.4 1.3 5.8 4.6 5.8 8.6 0 3.3-1.6 6.2-4.2 7.8.2 5.4-4.1 10.2-9.8 10.2h-3V12.5z" fill="url(#astraBlue)" />
         <g stroke="#7DD3FC" stroke-width="1.6" stroke-linecap="round" opacity="0.85">
           <line x1="50.5" y1="25" x2="56.5" y2="25" />
@@ -53,7 +50,6 @@
           <path d="M44 29c-2.4 0-4 1.5-4 3.5" />
           <path d="M38.5 41c2.2-.8 3.8-2.4 3.8-4.5" />
         </g>
-        <!-- Signature white neural swoosh sweeping bottom-left to upper-right -->
         <path d="M16.5 44.5C25 38 35.5 29.5 47.5 19.5" stroke="#F8FAFC" stroke-width="3.6" stroke-linecap="round" fill="none" />
         <circle cx="47.5" cy="19.5" r="2.2" fill="#F8FAFC" />
       </symbol>
@@ -61,7 +57,7 @@
   </svg>
 
   <div class="shell" id="appShell">
-    <!-- Sidebar -->
+    <!-- Calm, Spacious Sidebar -->
     <aside class="sidebar" id="sidebar">
       <div class="brand-lockup">
         <div class="brand-emblem">
@@ -69,9 +65,9 @@
         </div>
         <div class="brand-copy">
           <div class="brand-name">Astra</div>
-          <div class="brand-sub"><span class="brand-more">by MORE</span><span class="dot-sep">·</span><span id="versionLabel">v0.8.1</span></div>
+          <div class="brand-sub"><span class="brand-more">by MORE</span><span class="dot-sep">·</span><span id="versionLabel">v0.9.0</span></div>
         </div>
-        <button type="button" class="icon-btn subtle" id="collapseSidebarBtn" title="Toggle sidebar" aria-label="Collapse sidebar">
+        <button type="button" class="icon-btn subtle" id="collapseSidebarBtn" title="Collapse sidebar" aria-label="Collapse sidebar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
         </button>
       </div>
@@ -90,31 +86,6 @@
         <kbd>Alt+N</kbd>
       </button>
 
-      <div class="side-block">
-        <div class="side-heading">Workspace</div>
-        <nav class="side-nav">
-          <button type="button" class="side-item" id="openConfigBtn">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-            <span class="side-item-label">Provider &amp; Model</span>
-            <span class="side-badge" id="navProviderPill">—</span>
-          </button>
-          <button type="button" class="side-item" id="openMcpBtn">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>
-            <span class="side-item-label">MCP Connectors</span>
-            <span class="side-badge" id="navMcpPill">0/0</span>
-          </button>
-          <button type="button" class="side-item" id="openSkillsBtn">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-            <span class="side-item-label">Agent Skills</span>
-            <span class="side-badge" id="navSkillsPill">0</span>
-          </button>
-          <button type="button" class="side-item" id="openDiffBtn">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
-            <span class="side-item-label">Git Diff</span>
-          </button>
-        </nav>
-      </div>
-
       <div class="side-block sessions-block">
         <div class="side-heading">
           <span>Sessions</span>
@@ -124,17 +95,15 @@
       </div>
 
       <div class="side-footer">
-        <div class="local-status" title="Loopback-only server on 127.0.0.1 with HttpOnly session auth">
-          <span class="local-dot"></span>
-          <span>127.0.0.1</span>
-        </div>
+        <button type="button" class="settings-trigger" id="openSettingsBtn" title="Settings: Models, MCP Connectors, Skills, Updates (Ctrl+K)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+          <span class="settings-dots" id="settingsMetaPill"></span>
+        </button>
         <div class="footer-actions">
           <button type="button" class="icon-btn subtle" id="themeToggleBtn" title="Switch light / dark theme" aria-label="Switch theme">
             <svg id="themeSunIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
             <svg id="themeMoonIcon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-          </button>
-          <button type="button" class="icon-btn subtle" id="checkUpdateBtn" title="Check npm for Astra updates" aria-label="Check updates">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
           </button>
         </div>
       </div>
@@ -163,14 +132,18 @@
             <button type="button" class="seg-btn" data-effort="high">High</button>
           </div>
           <div class="topbar-divider"></div>
-          <button type="button" class="tool-btn" id="compactBtn" title="Compact older turns into structured working memory">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-            <span>Compact</span>
+          <button type="button" class="tool-btn" id="openDiffBtn" title="Inspect uncommitted git changes in this workspace">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+            <span>Diff</span>
           </button>
           <button type="button" class="tool-btn" id="undoBtn" disabled title="Revert file changes from the last agent turn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
             <span>Undo</span>
             <span class="count-pill hidden" id="undoBadge">0</span>
+          </button>
+          <button type="button" class="tool-btn" id="compactBtn" title="Compact older turns into structured working memory">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            <span>Compact</span>
           </button>
           <span class="tok-chip" id="tokensLabel" title="Session token usage">0 tok</span>
         </div>
@@ -179,7 +152,7 @@
       <section class="chat-scroll" id="chatScroll">
         <div class="ambient-glow" aria-hidden="true"></div>
         <div class="chat-inner" id="chatInner">
-          <!-- Welcome screen -->
+          <!-- Calm Editorial Welcome -->
           <div class="welcome" id="welcomeView">
             <div class="welcome-hero-emblem">
               <svg viewBox="0 0 64 64"><use href="#astra-emblem" /></svg>
@@ -193,42 +166,22 @@
               <span class="ctx-chip subtle">Synced with Astra CLI</span>
             </div>
 
-            <div class="starter-grid">
-              <button type="button" class="starter-card" data-prompt="Summarize the architecture of this workspace and point out the key entry points.">
-                <div class="starter-icon blue">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                </div>
-                <div class="starter-copy">
-                  <b>Explore this codebase</b>
-                  <span>Map modules, entry points, and architecture</span>
-                </div>
+            <div class="quick-chips">
+              <button type="button" class="quick-chip" data-prompt="Summarize the architecture of this workspace and point out the key entry points.">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <span>Explore codebase</span>
               </button>
-              <button type="button" class="starter-card" data-action="config">
-                <div class="starter-icon orange">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                </div>
-                <div class="starter-copy">
-                  <b>Switch provider or Vertex ADC</b>
-                  <span>10 providers, custom models &amp; GCP ADC</span>
-                </div>
+              <button type="button" class="quick-chip" data-prompt="Review my uncommitted git diff for bugs, regressions, and edge cases.">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+                <span>Review changes</span>
               </button>
-              <button type="button" class="starter-card" data-insert="@">
-                <div class="starter-icon slate">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                </div>
-                <div class="starter-copy">
-                  <b>Attach files with @mentions</b>
-                  <span>Fuzzy-search and pin workspace context</span>
-                </div>
+              <button type="button" class="quick-chip" data-insert="@">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <span>Explain a file</span>
               </button>
-              <button type="button" class="starter-card" data-action="mcp">
-                <div class="starter-icon green">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>
-                </div>
-                <div class="starter-copy">
-                  <b>Connect MCP tools</b>
-                  <span>Local stdio &amp; HTTP/HTTPS connectors</span>
-                </div>
+              <button type="button" class="quick-chip" data-prompt="Run the test suite and help diagnose any failures or missing coverage.">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                <span>Run &amp; check tests</span>
               </button>
             </div>
           </div>
@@ -278,26 +231,39 @@
         </div>
       </div>
 
-      <!-- Floating Composer Dock -->
+      <!-- Floating Composer Dock with single + attach menu -->
       <footer class="composer-dock">
         <div class="composer-inner">
           <div class="popup hidden" id="autocompletePopup" role="listbox"></div>
+
+          <!-- + Quick Attach Popover -->
+          <div class="plus-menu hidden" id="plusMenu" role="menu">
+            <button type="button" class="plus-item" id="plusAttachFile" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <div><b>Attach workspace file</b><span>Type <code>@</code> to search files</span></div>
+            </button>
+            <button type="button" class="plus-item" id="plusInsertSkill" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <div><b>Run agent skill or command</b><span>Type <code>/</code> to browse</span></div>
+            </button>
+            <div class="plus-sep"></div>
+            <button type="button" class="plus-item" id="plusOpenSettings" role="menuitem">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <div><b>Models, MCP &amp; Skills</b><span>Open Settings (Ctrl+K)</span></div>
+            </button>
+          </div>
+
           <div class="composer-surface">
             <textarea
               id="promptInput"
               rows="1"
-              placeholder="Message Astra…  (@ to attach files, / for skills &amp; commands)"
+              placeholder="Message Astra…  (@ for files, / for skills)"
               autocomplete="off"
             ></textarea>
             <div class="composer-bar">
               <div class="composer-tools">
-                <button type="button" class="mini-pill" id="insertFileBtn" title="Attach workspace file (@)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>
-                  <span>Files</span>
-                </button>
-                <button type="button" class="mini-pill" id="insertSlashBtn" title="Run command or skill (/)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                  <span>Skills</span>
+                <button type="button" class="plus-btn" id="plusBtn" title="Attach file, run skill, or open settings" aria-haspopup="true" aria-expanded="false">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                 </button>
                 <span class="composer-hint" id="composerHint">Enter to send · Shift+Enter newline</span>
               </div>
@@ -318,161 +284,191 @@
 
   <!-- Modal Backdrop -->
   <div class="modal-backdrop hidden" id="modalBackdrop">
-    <!-- Config Modal -->
-    <div class="modal hidden" id="configModal" role="dialog" aria-modal="true">
+    <!-- Unified Tabbed Settings Modal -->
+    <div class="modal settings-modal hidden" id="settingsModal" role="dialog" aria-modal="true">
       <div class="modal-head">
         <div>
-          <h2>Provider &amp; Model</h2>
-          <p class="modal-sub">All 10 providers, custom model IDs, and Google Cloud Vertex ADC.</p>
+          <h2>Settings</h2>
+          <p class="modal-sub">Synced directly with <code>~/.astra/</code> and your Astra CLI.</p>
         </div>
         <button type="button" class="icon-btn subtle" data-close-modal aria-label="Close">&times;</button>
       </div>
-      <form id="configForm" class="modal-body">
-        <div class="field">
-          <label for="cfgProvider">Provider</label>
-          <select id="cfgProvider"></select>
-        </div>
-        <div class="field">
-          <label for="cfgModel">Model</label>
-          <select id="cfgModel"></select>
-        </div>
-        <div class="field hidden" id="cfgCustomModelWrap">
-          <label for="cfgCustomModel">Custom Model ID</label>
-          <input id="cfgCustomModel" type="text" placeholder="e.g. gemini-4-carbon, claude-sonnet-5-5, llama3.3" />
-          <small id="cfgCustomModelHint">Saved locally to ~/.astra/config.json</small>
-        </div>
 
-        <div class="field hidden" id="cfgApiKeyWrap">
-          <label for="cfgApiKey">API Key</label>
-          <div class="status-note" id="cfgKeyStatus"></div>
-          <input id="cfgApiKey" type="password" placeholder="Leave blank to keep existing key or env var" autocomplete="off" />
-          <small>Stored with user-only permissions at ~/.astra/astra-cred.json — never sent back to the browser.</small>
-        </div>
-
-        <div class="hidden stack" id="cfgVertexWrap">
-          <div class="status-note" id="cfgAdcStatus"></div>
-          <div class="two-col">
-            <div class="field">
-              <label for="cfgVertexProject">GCP Project ID</label>
-              <input id="cfgVertexProject" type="text" placeholder="my-gcp-project-id" />
-            </div>
-            <div class="field">
-              <label for="cfgVertexLocation">GCP Location</label>
-              <select id="cfgVertexLocation"></select>
-            </div>
-          </div>
-          <div class="field hidden" id="cfgVertexCustomLocWrap">
-            <label for="cfgVertexCustomLoc">Custom Region</label>
-            <input id="cfgVertexCustomLoc" type="text" placeholder="e.g. asia-southeast1, us-west1" />
-          </div>
-        </div>
-
-        <div class="form-error hidden" id="cfgError"></div>
-        <div class="modal-foot">
-          <button type="button" class="btn" data-close-modal>Cancel</button>
-          <button type="submit" class="btn primary">Save Configuration</button>
-        </div>
-      </form>
-    </div>
-
-    <!-- MCP Modal -->
-    <div class="modal wide hidden" id="mcpModal" role="dialog" aria-modal="true">
-      <div class="modal-head">
-        <div>
-          <h2>MCP Connectors</h2>
-          <p class="modal-sub">Connect local stdio servers or Streamable HTTP/HTTPS endpoints.</p>
-        </div>
-        <div class="modal-head-actions">
-          <button type="button" class="btn small" id="mcpReloadBtn">Reload</button>
-          <button type="button" class="icon-btn subtle" data-close-modal aria-label="Close">&times;</button>
-        </div>
+      <div class="settings-tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="models" role="tab">Models</button>
+        <button type="button" class="tab-btn" data-tab="mcp" role="tab">MCP <span class="tab-count" id="tabMcpCount">0/0</span></button>
+        <button type="button" class="tab-btn" data-tab="skills" role="tab">Skills <span class="tab-count" id="tabSkillsCount">0</span></button>
+        <button type="button" class="tab-btn" data-tab="general" role="tab">General</button>
       </div>
-      <div class="modal-body">
-        <div class="mcp-list" id="mcpList"></div>
-        <hr class="divider" />
-        <div class="sub-heading">Add Global Connector <code>~/.astra/mcp.json</code></div>
-        <form id="mcpForm" class="stack">
-          <div class="two-col">
-            <div class="field">
-              <label for="mcpName">Name</label>
-              <input id="mcpName" type="text" placeholder="e.g. github, local-api, filesystem" required />
-            </div>
-            <div class="field">
-              <label for="mcpTransport">Transport</label>
-              <select id="mcpTransport">
-                <option value="http">HTTP / HTTPS (Streamable + SSE)</option>
-                <option value="sse">SSE (Legacy)</option>
-                <option value="stdio">Local stdio command</option>
-              </select>
-            </div>
+
+      <!-- Tab: Models -->
+      <div class="tab-panel" id="tab-models">
+        <form id="configForm" class="modal-body">
+          <div class="field">
+            <label for="cfgProvider">Provider</label>
+            <select id="cfgProvider"></select>
+          </div>
+          <div class="field">
+            <label for="cfgModel">Model</label>
+            <select id="cfgModel"></select>
+          </div>
+          <div class="field hidden" id="cfgCustomModelWrap">
+            <label for="cfgCustomModel">Custom Model ID</label>
+            <input id="cfgCustomModel" type="text" placeholder="e.g. gemini-4-carbon, claude-sonnet-5-5, llama3.3" />
+            <small id="cfgCustomModelHint">Saved locally to ~/.astra/config.json</small>
           </div>
 
-          <div id="mcpHttpFields" class="stack">
-            <div class="field">
-              <label for="mcpUrl">Endpoint URL</label>
-              <input id="mcpUrl" type="url" placeholder="https://127.0.0.1:8443/mcp" />
-            </div>
-            <div class="field">
-              <label for="mcpAuthHeader">Authorization Header (optional, supports <code>${ENV_VAR}</code>)</label>
-              <input id="mcpAuthHeader" type="text" placeholder="Bearer ${MY_MCP_TOKEN}" />
-            </div>
+          <div class="field hidden" id="cfgApiKeyWrap">
+            <label for="cfgApiKey">API Key</label>
+            <div class="status-note" id="cfgKeyStatus"></div>
+            <input id="cfgApiKey" type="password" placeholder="Leave blank to keep existing key or env var" autocomplete="off" />
+            <small>Stored with user-only permissions at ~/.astra/astra-cred.json — never sent back to the browser.</small>
           </div>
 
-          <div class="hidden" id="mcpStdioFields">
+          <div class="hidden stack" id="cfgVertexWrap">
+            <div class="status-note" id="cfgAdcStatus"></div>
             <div class="two-col">
               <div class="field">
-                <label for="mcpCommand">Command</label>
-                <input id="mcpCommand" type="text" placeholder="npx" />
+                <label for="cfgVertexProject">GCP Project ID</label>
+                <input id="cfgVertexProject" type="text" placeholder="my-gcp-project-id" />
               </div>
               <div class="field">
-                <label for="mcpArgs">Arguments (space-separated)</label>
-                <input id="mcpArgs" type="text" placeholder="-y @modelcontextprotocol/server-filesystem ." />
+                <label for="cfgVertexLocation">GCP Location</label>
+                <select id="cfgVertexLocation"></select>
               </div>
+            </div>
+            <div class="field hidden" id="cfgVertexCustomLocWrap">
+              <label for="cfgVertexCustomLoc">Custom Region</label>
+              <input id="cfgVertexCustomLoc" type="text" placeholder="e.g. asia-southeast1, us-west1" />
             </div>
           </div>
 
-          <div class="form-error hidden" id="mcpError"></div>
+          <div class="form-error hidden" id="cfgError"></div>
           <div class="modal-foot">
-            <button type="submit" class="btn primary">Save &amp; Connect</button>
+            <button type="button" class="btn" data-close-modal>Cancel</button>
+            <button type="submit" class="btn primary">Save Configuration</button>
           </div>
         </form>
       </div>
-    </div>
 
-    <!-- Skills Modal -->
-    <div class="modal wide hidden" id="skillsModal" role="dialog" aria-modal="true">
-      <div class="modal-head">
-        <div>
-          <h2>Agent Skills</h2>
-          <p class="modal-sub">Reusable <code>SKILL.md</code> workflows discovered across global &amp; workspace roots.</p>
-        </div>
-        <div class="modal-head-actions">
-          <button type="button" class="btn small" id="skillsReloadBtn">Reload</button>
-          <button type="button" class="icon-btn subtle" data-close-modal aria-label="Close">&times;</button>
+      <!-- Tab: MCP -->
+      <div class="tab-panel hidden" id="tab-mcp">
+        <div class="modal-body">
+          <div class="panel-top-row">
+            <span class="sub-heading">Connected Servers</span>
+            <button type="button" class="btn small" id="mcpReloadBtn">Reload All</button>
+          </div>
+          <div class="mcp-list" id="mcpList"></div>
+          <hr class="divider" />
+          <div class="sub-heading">Add Global Connector <code>~/.astra/mcp.json</code></div>
+          <form id="mcpForm" class="stack">
+            <div class="two-col">
+              <div class="field">
+                <label for="mcpName">Name</label>
+                <input id="mcpName" type="text" placeholder="e.g. github, local-api, filesystem" required />
+              </div>
+              <div class="field">
+                <label for="mcpTransport">Transport</label>
+                <select id="mcpTransport">
+                  <option value="http">HTTP / HTTPS (Streamable + SSE)</option>
+                  <option value="sse">SSE (Legacy)</option>
+                  <option value="stdio">Local stdio command</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="mcpHttpFields" class="stack">
+              <div class="field">
+                <label for="mcpUrl">Endpoint URL</label>
+                <input id="mcpUrl" type="url" placeholder="https://127.0.0.1:8443/mcp" />
+              </div>
+              <div class="field">
+                <label for="mcpAuthHeader">Authorization Header (optional, supports <code>${ENV_VAR}</code>)</label>
+                <input id="mcpAuthHeader" type="text" placeholder="Bearer ${MY_MCP_TOKEN}" />
+              </div>
+            </div>
+
+            <div class="hidden" id="mcpStdioFields">
+              <div class="two-col">
+                <div class="field">
+                  <label for="mcpCommand">Command</label>
+                  <input id="mcpCommand" type="text" placeholder="npx" />
+                </div>
+                <div class="field">
+                  <label for="mcpArgs">Arguments (space-separated)</label>
+                  <input id="mcpArgs" type="text" placeholder="-y @modelcontextprotocol/server-filesystem ." />
+                </div>
+              </div>
+            </div>
+
+            <div class="form-error hidden" id="mcpError"></div>
+            <div class="modal-foot">
+              <button type="submit" class="btn primary">Save &amp; Connect</button>
+            </div>
+          </form>
         </div>
       </div>
-      <div class="modal-body">
-        <div class="skills-list" id="skillsList"></div>
-        <hr class="divider" />
-        <form id="skillCreateForm" class="inline-form">
-          <input id="newSkillName" type="text" placeholder="new-skill-name (scaffolds ~/.astra/skills/<name>/SKILL.md)" required />
-          <button type="submit" class="btn primary">Create Skill</button>
-        </form>
-        <div class="form-error hidden" id="skillError"></div>
+
+      <!-- Tab: Skills -->
+      <div class="tab-panel hidden" id="tab-skills">
+        <div class="modal-body">
+          <div class="panel-top-row">
+            <span class="sub-heading">Discovered <code>SKILL.md</code> Workflows</span>
+            <button type="button" class="btn small" id="skillsReloadBtn">Reload</button>
+          </div>
+          <div class="skills-list" id="skillsList"></div>
+          <hr class="divider" />
+          <form id="skillCreateForm" class="inline-form">
+            <input id="newSkillName" type="text" placeholder="new-skill-name (scaffolds ~/.astra/skills/<name>/SKILL.md)" required />
+            <button type="submit" class="btn primary">Create Skill</button>
+          </form>
+          <div class="form-error hidden" id="skillError"></div>
+        </div>
+      </div>
+
+      <!-- Tab: General -->
+      <div class="tab-panel hidden" id="tab-general">
+        <div class="modal-body">
+          <div class="list-row">
+            <div class="list-row-info">
+              <div class="list-row-title">Local Server Security</div>
+              <div class="list-row-sub">Bound strictly to 127.0.0.1 with HttpOnly SameSite=Strict session auth</div>
+            </div>
+            <span class="sec-ok">Active</span>
+          </div>
+          <div class="list-row">
+            <div class="list-row-info">
+              <div class="list-row-title">Session Permissions</div>
+              <div class="list-row-sub" id="sessionPermsLabel">No session-approved tools</div>
+            </div>
+            <button type="button" class="btn small" id="resetPermsBtn">Reset</button>
+          </div>
+          <div class="list-row">
+            <div class="list-row-info">
+              <div class="list-row-title">Astra Updates</div>
+              <div class="list-row-sub" id="generalUpdateLabel">Run <code>astra update</code> in your terminal to upgrade both CLI &amp; UI</div>
+            </div>
+            <button type="button" class="btn small" id="checkUpdateBtn">Check Now</button>
+          </div>
+        </div>
       </div>
     </div>
 
-    <!-- Git Diff Modal -->
+    <!-- Colored Git Diff Modal -->
     <div class="modal wide hidden" id="diffModal" role="dialog" aria-modal="true">
       <div class="modal-head">
         <div>
           <h2>Workspace Git Diff</h2>
-          <p class="modal-sub">Live status and diff summary for the active workspace.</p>
+          <p class="modal-sub" id="diffSubLabel">Live uncommitted status and patch for the active workspace.</p>
         </div>
-        <button type="button" class="icon-btn subtle" data-close-modal aria-label="Close">&times;</button>
+        <div class="modal-head-actions">
+          <button type="button" class="btn small" id="refreshDiffBtn">Refresh</button>
+          <button type="button" class="icon-btn subtle" data-close-modal aria-label="Close">&times;</button>
+        </div>
       </div>
       <div class="modal-body">
-        <pre class="diff-output" id="diffOutput">Loading…</pre>
+        <pre class="diff-status hidden" id="diffStatus"></pre>
+        <div class="diff-patch" id="diffOutput">Loading…</div>
       </div>
     </div>
   </div>

@@ -14,7 +14,7 @@ import { AstraAgent } from '../agent/AstraAgent.js';
 import { compactConversation, shouldAutoCompact } from '../agent/context.js';
 import { buildProviderOptions } from '../agent/effort.js';
 import { formatAgentError } from '../agent/errors.js';
-import { getWorkspaceGitDiff } from '../agent/gitDiff.js';
+import { getWorkspaceGitDiff, getWorkspaceGitDiffDetailed } from '../agent/gitDiff.js';
 import { expandFileMentions, listWorkspaceFiles } from '../agent/mentions.js';
 import { buildActiveModel, getActiveModelSummary } from '../agent/model.js';
 import type { PermissionDecision, PermissionRequest } from '../agent/permissions.js';
@@ -240,6 +240,16 @@ export async function startAstraWebServer(
 		}
 	};
 
+	const serializeCheckpoints = () =>
+		agent.checkpoints.list().map((c) => ({
+			id: c.id,
+			turnId: c.turnId ?? null,
+			label: c.label,
+			fileCount: c.snapshots.length,
+			files: c.snapshots.map((s) => s.filePath),
+			timestamp: c.timestamp.toISOString(),
+		}));
+
 	const buildSnapshot = () => ({
 		version: PACKAGE_META.version,
 		packageName: PACKAGE_META.name,
@@ -264,6 +274,7 @@ export async function startAstraWebServer(
 				}
 			: null,
 		undoCount: agent.checkpoints.getCount(),
+		checkpoints: serializeCheckpoints(),
 		sessionAllowedTools: agent.permissions.getSessionAllowed(),
 		mcpStatuses: mcp.getStatuses(),
 		skills: skills.map((s) => ({
@@ -390,6 +401,7 @@ export async function startAstraWebServer(
 				}
 			}
 
+			const prevCkptCount = agent.checkpoints.getCount();
 			const runSegments: Segment[] = [];
 			const output = await agent.run(
 				{
@@ -446,6 +458,10 @@ export async function startAstraWebServer(
 				timestamp: new Date(),
 			};
 
+			if (agent.checkpoints.getCount() > prevCkptCount) {
+				agent.checkpoints.tagLatestTurn(turn.id);
+			}
+
 			history = [...history, turn];
 			sessionUsage = {
 				inputTokens: sessionUsage.inputTokens + (output.usage?.inputTokens ?? 0),
@@ -460,6 +476,7 @@ export async function startAstraWebServer(
 				turn: serializeTurn(turn),
 				usage: sessionUsage,
 				undoCount: agent.checkpoints.getCount(),
+				checkpoints: serializeCheckpoints(),
 				sessions: serializeSessions(cwd),
 				workspaceFiles,
 				compactedSummary: compactedSummary ?? null,
@@ -897,6 +914,10 @@ export async function startAstraWebServer(
 				}
 
 				if (method === 'POST' && pathname === '/api/undo') {
+					if (isRunning) {
+						sendJson(res, 409, { error: 'Cannot undo files while a turn is running.' });
+						return;
+					}
 					const undone = agent.checkpoints.undoLast();
 					if (!undone) {
 						sendJson(res, 404, { error: 'Nothing to undo in this session.' });
@@ -907,6 +928,37 @@ export async function startAstraWebServer(
 					sendJson(res, 200, {
 						ok: true,
 						label: undone.checkpoint.label,
+						revertedCount: undone.revertedCount,
+						restored: undone.restored,
+						removed: undone.removed,
+						errors: undone.errors,
+					});
+					return;
+				}
+
+				if (method === 'POST' && pathname === '/api/checkpoints/restore') {
+					if (isRunning) {
+						sendJson(res, 409, { error: 'Cannot restore files while a turn is running.' });
+						return;
+					}
+					const body = await readJsonBody(req);
+					const checkpointId =
+						typeof body['checkpointId'] === 'string' ? body['checkpointId'].trim() : '';
+					if (!checkpointId) {
+						sendJson(res, 400, { error: 'checkpointId is required.' });
+						return;
+					}
+					const undone = agent.checkpoints.restoreBeforeCheckpoint(checkpointId);
+					if (!undone) {
+						sendJson(res, 404, { error: 'Checkpoint not found (already reverted or from a prior session).' });
+						return;
+					}
+					workspaceFiles = listWorkspaceFiles(cwd);
+					emit('state', buildSnapshot());
+					sendJson(res, 200, {
+						ok: true,
+						label: undone.checkpoint.label,
+						revertedCount: undone.revertedCount,
 						restored: undone.restored,
 						removed: undone.removed,
 						errors: undone.errors,
@@ -915,7 +967,10 @@ export async function startAstraWebServer(
 				}
 
 				if (method === 'GET' && pathname === '/api/diff') {
-					sendJson(res, 200, { diff: getWorkspaceGitDiff(cwd) });
+					sendJson(res, 200, {
+						diff: getWorkspaceGitDiff(cwd),
+						detailed: getWorkspaceGitDiffDetailed(cwd),
+					});
 					return;
 				}
 
