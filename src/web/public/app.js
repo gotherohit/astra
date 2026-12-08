@@ -346,13 +346,14 @@ async function addFilesToPending(fileList) {
     const name = file.name || `pasted-image-${Date.now()}.png`;
     const isImage = file.type.startsWith('image/') || IMAGE_EXT_RE.test(name);
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(name);
+    const isNotebook = /\.ipynb$/i.test(name);
 
     if (!isImage && !isPdf && DISALLOWED_BIN_RE.test(name)) {
       showToast(`Unsupported binary file: ${name}. Attach images, PDFs, or text/code/CSV/MD files.`);
       continue;
     }
 
-    const maxBytes = isPdf ? 12 * 1024 * 1024 : isImage ? 8 * 1024 * 1024 : 2 * 1024 * 1024;
+    const maxBytes = isNotebook ? 20 * 1024 * 1024 : isPdf ? 12 * 1024 * 1024 : isImage ? 8 * 1024 * 1024 : 2 * 1024 * 1024;
     if (file.size > maxBytes) {
       showToast(`"${name}" is too large (max ${formatFileSize(maxBytes)}).`);
       continue;
@@ -585,6 +586,9 @@ function connectEvents() {
     } else {
       liveAtt.innerHTML = '';
       liveAtt.classList.add('hidden');
+    }
+    if (data.missingFiles && data.missingFiles.length > 0) {
+      showToast(`Could not attach: ${data.missingFiles.join(', ')}`);
     }
     $('liveUserPrompt').textContent = data.prompt;
     $('liveSegments').innerHTML = '';

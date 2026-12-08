@@ -5,6 +5,7 @@ import type { Attachment, AttachmentSummary } from './types.js';
 export const MAX_ATTACHMENTS_PER_TURN = 8;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB
 export const MAX_PDF_BYTES = 12 * 1024 * 1024; // 12 MB
+export const MAX_NOTEBOOK_BYTES = 20 * 1024 * 1024; // 20 MB raw .ipynb (embedded plots stripped cleanly)
 export const MAX_TEXT_RAW_BYTES = 2 * 1024 * 1024; // 2 MB raw read cap
 export const MAX_TEXT_CHARS = 24_000;
 
@@ -142,6 +143,67 @@ function clipText(raw: string, maxChars: number = MAX_TEXT_CHARS): string {
 	return `${raw.slice(0, maxChars)}\n… [truncated from ${raw.length.toLocaleString()} chars]`;
 }
 
+/**
+ * Extracts readable Markdown/code cells and concise text outputs from a Jupyter `.ipynb`
+ * notebook while stripping giant base64 image payloads so models can inspect whole notebooks
+ * cleanly without wasting tokens or shelling out to Python.
+ */
+function formatJupyterNotebook(rawJson: string): string | null {
+	try {
+		const parsed = JSON.parse(rawJson) as {
+			cells?: Array<{
+				cell_type?: string;
+				source?: string | string[];
+				outputs?: Array<{
+					output_type?: string;
+					text?: string | string[];
+					ename?: string;
+					evalue?: string;
+					data?: Record<string, string | string[]>;
+				}>;
+			}>;
+		};
+		if (!Array.isArray(parsed.cells)) return null;
+
+		const joinLines = (v: string | string[] | undefined): string =>
+			Array.isArray(v) ? v.join('') : typeof v === 'string' ? v : '';
+
+		const parts: string[] = [`# Jupyter Notebook (${parsed.cells.length} cells)`];
+		for (let i = 0; i < parsed.cells.length; i++) {
+			const cell = parsed.cells[i];
+			if (!cell) continue;
+			const kind = cell.cell_type ?? 'code';
+			const src = joinLines(cell.source).trimEnd();
+			parts.push(`\n## Cell ${i + 1} [${kind}]\n${src}`);
+
+			if (Array.isArray(cell.outputs) && cell.outputs.length > 0) {
+				const outLines: string[] = [];
+				for (const out of cell.outputs) {
+					if (out.output_type === 'stream') {
+						const t = joinLines(out.text).trim();
+						if (t) outLines.push(t.slice(0, 600));
+					} else if (out.output_type === 'error') {
+						outLines.push(`Error: ${out.ename ?? 'Error'}: ${out.evalue ?? ''}`);
+					} else if (out.data) {
+						if (out.data['text/plain']) {
+							const t = joinLines(out.data['text/plain']).trim();
+							if (t) outLines.push(t.slice(0, 600));
+						} else if (out.data['image/png'] || out.data['image/jpeg']) {
+							outLines.push('[embedded image output omitted]');
+						}
+					}
+				}
+				if (outLines.length > 0) {
+					parts.push(`Output:\n${outLines.join('\n')}`);
+				}
+			}
+		}
+		return parts.join('\n');
+	} catch {
+		return null;
+	}
+}
+
 function detectImageMimeFromMagic(buf: Uint8Array): string | null {
 	if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
 		return 'image/png';
@@ -256,7 +318,29 @@ export function classifyAttachment(
 		};
 	}
 
-	// 4. UTF-8 text / code / CSV / Markdown / JSON / YAML / SVG / logs
+	// 4. Jupyter notebooks (.ipynb) — extract clean cells & strip giant base64 plot blobs
+	if (ext === '.ipynb') {
+		if (sizeBytes > MAX_NOTEBOOK_BYTES) {
+			return {
+				ok: false,
+				reason: `notebook too large (${formatBytes(sizeBytes)}, max ${formatBytes(MAX_NOTEBOOK_BYTES)})`,
+			};
+		}
+		const decoded = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf-8');
+		const formatted = formatJupyterNotebook(decoded) ?? decoded;
+		return {
+			ok: true,
+			attachment: {
+				name: cleanName,
+				kind: 'text',
+				mediaType: 'application/x-ipynb+json',
+				text: clipText(formatted),
+				sizeBytes,
+			},
+		};
+	}
+
+	// 5. UTF-8 text / code / CSV / Markdown / JSON / YAML / SVG / logs
 	if (sizeBytes > MAX_TEXT_RAW_BYTES) {
 		return {
 			ok: false,
@@ -303,9 +387,11 @@ export function loadAttachmentFromPath(absPath: string, displayName?: string): A
 		const maxAllowed =
 			ext === '.pdf'
 				? MAX_PDF_BYTES
-				: IMAGE_MIME_BY_EXT[ext]
-					? MAX_IMAGE_BYTES
-					: MAX_TEXT_RAW_BYTES;
+				: ext === '.ipynb'
+					? MAX_NOTEBOOK_BYTES
+					: IMAGE_MIME_BY_EXT[ext]
+						? MAX_IMAGE_BYTES
+						: MAX_TEXT_RAW_BYTES;
 		if (st.size > maxAllowed) {
 			return {
 				ok: false,

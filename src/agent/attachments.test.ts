@@ -69,4 +69,29 @@ describe('multimodal attachment classifier', () => {
 		expect(res.attachment.kind).toBe('image');
 		expect(res.attachment.mediaType).toBe('image/png');
 	});
+
+	test('formats Jupyter .ipynb notebooks cleanly and strips embedded base64 image outputs', () => {
+		const nb = JSON.stringify({
+			cells: [
+				{ cell_type: 'markdown', source: ['# ML Practice\n', 'Train linear regression'] },
+				{
+					cell_type: 'code',
+					source: ['import numpy as np\n', 'print(42)\n'],
+					outputs: [
+						{ output_type: 'stream', text: ['42\n'] },
+						{ output_type: 'display_data', data: { 'image/png': 'A'.repeat(50_000) } },
+					],
+				},
+			],
+		});
+		const res = classifyAttachment('ML_Practice.ipynb', Buffer.from(nb, 'utf-8'));
+		expect(res.ok).toBe(true);
+		if (!res.ok) return;
+		expect(res.attachment.kind).toBe('text');
+		expect(res.attachment.text).toContain('# Jupyter Notebook (2 cells)');
+		expect(res.attachment.text).toContain('Train linear regression');
+		expect(res.attachment.text).toContain('print(42)');
+		expect(res.attachment.text).toContain('[embedded image output omitted]');
+		expect(res.attachment.text).not.toContain('A'.repeat(1000));
+	});
 });

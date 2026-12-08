@@ -388,7 +388,10 @@ export async function startAstraWebServer(
 			0,
 			MAX_ATTACHMENTS_PER_TURN,
 		);
-		const attachmentSummaries = allAttachments.map(toAttachmentSummary);
+		const attachmentSummaries = [
+			...expanded.attachedSummaries,
+			...uploadedAttachments.map(toAttachmentSummary),
+		].slice(0, MAX_ATTACHMENTS_PER_TURN);
 
 		isRunning = true;
 		const controller = new AbortController();

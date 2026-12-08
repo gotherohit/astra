@@ -67,4 +67,19 @@ describe('@file mentions', () => {
 		expect(res.prompt).toContain('Q1,42');
 		expect(res.missingFiles.some((m) => m.includes('bundle.zip'))).toBe(true);
 	});
+
+	test('listWorkspaceFiles prioritizes top-level files via BFS and skips hidden/OS directories', () => {
+		mkdirSync(join(workdir, '.cache', 'deep'), { recursive: true });
+		mkdirSync(join(workdir, 'AppData', 'Local'), { recursive: true });
+		for (let i = 0; i < 20; i++) {
+			writeFileSync(join(workdir, '.cache', 'deep', `blob_${i}.txt`), 'x', 'utf-8');
+			writeFileSync(join(workdir, 'AppData', 'Local', `tmp_${i}.txt`), 'x', 'utf-8');
+		}
+		writeFileSync(join(workdir, 'ML_Practice.ipynb'), '{"cells":[]}', 'utf-8');
+
+		const files = listWorkspaceFiles(workdir, 10);
+		expect(files).toContain('ML_Practice.ipynb');
+		expect(files.some((f) => f.startsWith('.cache/'))).toBe(false);
+		expect(files.some((f) => f.startsWith('AppData/'))).toBe(false);
+	});
 });

@@ -1,10 +1,15 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { loadAttachmentFromPath, MAX_ATTACHMENTS_PER_TURN } from './attachments.js';
+import {
+	loadAttachmentFromPath,
+	MAX_ATTACHMENTS_PER_TURN,
+	toAttachmentSummary,
+} from './attachments.js';
 import { isPathInsideWorkspace, resolveToolPath } from './tools/pathUtils.js';
-import type { Attachment } from './types.js';
+import type { Attachment, AttachmentSummary } from './types.js';
 
-const MAX_WORKSPACE_FILES = 300;
+const MAX_WORKSPACE_FILES = 1_000;
+const MAX_SCAN_DEPTH = 6;
 const IGNORED_DIRS = new Set([
 	'node_modules',
 	'.git',
@@ -15,36 +20,76 @@ const IGNORED_DIRS = new Set([
 	'coverage',
 	'__pycache__',
 	'.venv',
+	'venv',
+	'appdata',
+	'application data',
+	'local settings',
+	'nethood',
+	'printhood',
+	'recent',
+	'sendto',
+	'start menu',
+	'templates',
+	'cookies',
+	'library',
+	'$recycle.bin',
+	'system volume information',
 ]);
 
 /**
- * Lists workspace-relative file paths for `@file` autocomplete (fast, capped).
+ * Lists workspace-relative file paths for `@file` autocomplete using breadth-first
+ * traversal (so top-level files always appear first, even in home directories like
+ * `C:\Users\<name>` or `~`), skipping hidden dot-folders and noisy OS/build directories.
  */
 export function listWorkspaceFiles(cwd: string, maxFiles: number = MAX_WORKSPACE_FILES): string[] {
 	const files: string[] = [];
+	const queue: Array<{ dir: string; depth: number }> = [{ dir: cwd, depth: 0 }];
 
-	function walk(dir: string): void {
-		if (files.length >= maxFiles) return;
+	while (queue.length > 0 && files.length < maxFiles) {
+		const current = queue.shift()!;
 		let entries;
 		try {
-			entries = readdirSync(dir, { withFileTypes: true });
+			entries = readdirSync(current.dir, { withFileTypes: true });
 		} catch {
-			return;
+			continue;
 		}
+
+		const subdirs: string[] = [];
 		for (const entry of entries) {
-			if (files.length >= maxFiles) return;
-			const full = join(dir, entry.name);
+			if (files.length >= maxFiles) break;
+			const name = entry.name;
+			const full = join(current.dir, name);
 			if (entry.isDirectory()) {
-				if (IGNORED_DIRS.has(entry.name)) continue;
-				walk(full);
+				if (current.depth >= MAX_SCAN_DEPTH) continue;
+				const lower = name.toLowerCase();
+				if (name.startsWith('.') || IGNORED_DIRS.has(lower)) continue;
+				subdirs.push(full);
 			} else if (entry.isFile()) {
+				const lower = name.toLowerCase();
+				if (lower.startsWith('ntuser.dat') || lower === 'desktop.ini' || lower === 'thumbs.db' || lower === '.ds_store') {
+					continue;
+				}
 				files.push(relative(cwd, full).replace(/\\/g, '/'));
+			}
+		}
+
+		if (current.depth < MAX_SCAN_DEPTH) {
+			subdirs.sort();
+			for (const sub of subdirs) {
+				queue.push({ dir: sub, depth: current.depth + 1 });
 			}
 		}
 	}
 
-	walk(cwd);
-	files.sort();
+	files.sort((a, b) => {
+		const depthA = a.split('/').length;
+		const depthB = b.split('/').length;
+		if (depthA !== depthB) return depthA - depthB;
+		const dotA = a.startsWith('.') ? 1 : 0;
+		const dotB = b.startsWith('.') ? 1 : 0;
+		if (dotA !== dotB) return dotA - dotB;
+		return a.localeCompare(b);
+	});
 	return files;
 }
 
@@ -91,6 +136,8 @@ export interface ExpandedMentions {
 	missingFiles: string[];
 	/** Binary multimodal attachments (images, PDFs) discovered via @mentions. */
 	attachments: Attachment[];
+	/** Lightweight metadata for all attached @file mentions (text, notebooks, images, PDFs). */
+	attachedSummaries: AttachmentSummary[];
 }
 
 /**
@@ -105,6 +152,7 @@ export function expandFileMentions(prompt: string, cwd: string): ExpandedMention
 	const missingFiles: string[] = [];
 	const blocks: string[] = [];
 	const attachments: Attachment[] = [];
+	const attachedSummaries: AttachmentSummary[] = [];
 
 	let match: RegExpExecArray | null;
 	while ((match = regex.exec(prompt)) !== null) {
@@ -140,6 +188,7 @@ export function expandFileMentions(prompt: string, cwd: string): ExpandedMention
 				continue;
 			}
 			attachedFiles.push(rel);
+			attachedSummaries.push(toAttachmentSummary(loaded.attachment));
 			if (loaded.attachment.kind === 'text') {
 				blocks.push(`<file path="${rel}">\n${loaded.attachment.text ?? ''}\n</file>`);
 			} else {
@@ -151,7 +200,7 @@ export function expandFileMentions(prompt: string, cwd: string): ExpandedMention
 	}
 
 	if (blocks.length === 0) {
-		return { prompt, attachedFiles, missingFiles, attachments };
+		return { prompt, attachedFiles, missingFiles, attachments, attachedSummaries };
 	}
 
 	return {
@@ -159,5 +208,6 @@ export function expandFileMentions(prompt: string, cwd: string): ExpandedMention
 		attachedFiles,
 		missingFiles,
 		attachments,
+		attachedSummaries,
 	};
 }
