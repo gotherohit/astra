@@ -72,7 +72,8 @@ describe('Astra Web UI server security & API', () => {
 		expect(htmlRes.status).toBe(200);
 		expect(htmlRes.headers.get('content-type')).toContain('text/html');
 		const html = await htmlRes.text();
-		expect(html).toContain('ASTRA Studio');
+		expect(html).toContain('Astra — Studio by MORE');
+		expect(html).toContain('astra-emblem');
 
 		const cssRes = await fetch(`${handle.url}styles.css`);
 		expect(cssRes.status).toBe(200);

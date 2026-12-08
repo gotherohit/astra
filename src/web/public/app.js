@@ -1,4 +1,4 @@
-// Astra Local Studio Web Client — zero build-step, synced 1:1 with Astra CLI core.
+// Astra Studio Web Client — synced 1:1 with Astra CLI core.
 
 const $ = (id) => document.getElementById(id);
 
@@ -18,16 +18,33 @@ const state = {
 
 const CUSTOM_MODEL = '__custom__';
 const CUSTOM_LOC = '__custom_loc__';
+const THEME_KEY = 'astra_studio_theme';
 
 const SLASH_COMMANDS = [
-  { cmd: '/config', desc: 'Open Provider & Model configuration modal' },
-  { cmd: '/mcp', desc: 'Open MCP Servers & Connectors modal' },
-  { cmd: '/skills', desc: 'Open Agent Skills (SKILL.md) modal' },
-  { cmd: '/diff', desc: 'Show workspace git diff' },
-  { cmd: '/undo', desc: 'Revert file changes from last turn' },
+  { cmd: '/config', desc: 'Open Provider & Model configuration' },
+  { cmd: '/mcp', desc: 'Manage local stdio & HTTP/HTTPS MCP connectors' },
+  { cmd: '/skills', desc: 'Browse or create SKILL.md workflows' },
+  { cmd: '/diff', desc: 'Inspect workspace git status & diff' },
+  { cmd: '/undo', desc: 'Revert file edits from the last agent turn' },
   { cmd: '/compact', desc: 'Compact older turns into structured working memory' },
   { cmd: '/new', desc: 'Start a fresh session (keeps prior session saved)' },
 ];
+
+// ---------- Theme ----------
+
+function applyTheme(mode) {
+  const theme = mode === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', theme);
+  $('themeSunIcon').classList.toggle('hidden', theme === 'light');
+  $('themeMoonIcon').classList.toggle('hidden', theme !== 'light');
+  try { localStorage.setItem(THEME_KEY, theme); } catch { /* ignore */ }
+}
+
+function initTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem(THEME_KEY); } catch { /* ignore */ }
+  applyTheme(saved === 'light' ? 'light' : 'dark');
+}
 
 // ---------- Helpers ----------
 
@@ -63,11 +80,11 @@ async function api(path, options = {}) {
   return data;
 }
 
-// Lightweight safe Markdown renderer (HTML-escaped before formatting)
+// Safe Markdown renderer (HTML-escaped before formatting; supports code blocks, GFM tables, quotes, lists)
 function renderMarkdown(raw) {
   if (!raw) return '';
   const blocks = [];
-  const withPlaceholders = String(raw).replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_m, lang, code) => {
+  const withPlaceholders = String(raw).replace(/```([a-zA-Z0-9_.-]*)\n([\s\S]*?)```/g, (_m, lang, code) => {
     const idx = blocks.length;
     blocks.push({ lang: lang || 'text', code: code.replace(/\n$/, '') });
     return `\u0000CODEBLOCK_${idx}\u0000`;
@@ -93,16 +110,42 @@ function renderMarkdown(raw) {
     return s;
   };
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const blockMatch = /^\u0000CODEBLOCK_(\d+)\u0000$/.exec(line.trim());
     if (blockMatch) {
       closeList();
       const b = blocks[Number(blockMatch[1])];
       out.push(
-        `<div class="code-block"><div class="code-head"><span>${esc(b.lang)}</span><button type="button" class="copy-code-btn" data-copy-idx="${blockMatch[1]}">Copy</button></div><pre><code>${esc(b.code)}</code></pre></div>`
+        `<div class="code-block"><div class="code-head"><span>${esc(b.lang)}</span><button type="button" class="copy-code-btn">Copy</button></div><pre><code>${esc(b.code)}</code></pre></div>`
       );
       continue;
     }
+
+    // Simple GFM table support
+    if (
+      line.includes('|') &&
+      i + 1 < lines.length &&
+      /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i + 1])
+    ) {
+      closeList();
+      const splitRow = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim()));
+      const headers = splitRow(line);
+      i++; // skip separator line
+      const rows = [];
+      while (i + 1 < lines.length && lines[i + 1].includes('|') && lines[i + 1].trim() !== '') {
+        rows.push(splitRow(lines[++i]));
+      }
+      out.push(
+        `<table><thead><tr>${headers.map((h) => `<th>${h}</th>`).join('')}</tr></thead>` +
+        `<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+      );
+      continue;
+    }
+
+    if (/^\s*---+\s*$/.test(line)) { closeList(); out.push('<hr />'); continue; }
+    const bq = /^>\s?(.*)$/.exec(line);
+    if (bq) { closeList(); out.push(`<blockquote>${inline(bq[1])}</blockquote>`); continue; }
 
     const h3 = /^###\s+(.*)$/.exec(line);
     const h2 = /^##\s+(.*)$/.exec(line);
@@ -124,22 +167,16 @@ function renderMarkdown(raw) {
       continue;
     }
 
-    if (line.trim() === '') {
-      closeList();
-      continue;
-    }
+    if (line.trim() === '') { closeList(); continue; }
     closeList();
     out.push(`<p>${inline(line)}</p>`);
   }
   closeList();
 
-  let html = out.join('\n');
-  // Re-inline any codeblock placeholders that appeared mid-paragraph
-  html = html.replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_m, n) => {
+  return out.join('\n').replace(/\u0000CODEBLOCK_(\d+)\u0000/g, (_m, n) => {
     const b = blocks[Number(n)];
     return `<div class="code-block"><div class="code-head"><span>${esc(b.lang)}</span><button type="button" class="copy-code-btn">Copy</button></div><pre><code>${esc(b.code)}</code></pre></div>`;
   });
-  return html;
 }
 
 function formatRelTime(iso) {
@@ -148,6 +185,23 @@ function formatRelTime(iso) {
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
   return `${Math.floor(diff / 86400)}d ago`;
+}
+
+function toolIconSvg(toolName) {
+  const n = (toolName || '').toLowerCase();
+  if (n === 'bash') {
+    return '<svg class="tool-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>';
+  }
+  if (n === 'grep' || n === 'glob' || n === 'delegate_research') {
+    return '<svg class="tool-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+  }
+  if (n === 'web_fetch') {
+    return '<svg class="tool-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+  }
+  if (n.startsWith('mcp__')) {
+    return '<svg class="tool-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>';
+  }
+  return '<svg class="tool-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
 }
 
 function renderSegmentsHTML(segments) {
@@ -159,24 +213,28 @@ function renderSegmentsHTML(segments) {
       cards.push(`<div class="notice-chip">${esc(seg.message)}</div>`);
     } else if (seg.type === 'tool-call') {
       const next = segments[i + 1];
+      let hasResult = false;
       let resultOutput = '';
       let isError = false;
       if (next && next.type === 'tool-result' && next.toolName === seg.toolName) {
+        hasResult = true;
         resultOutput = next.output || '';
         isError = Boolean(next.isError);
         i++;
       }
+      const cls = isError ? ' error' : hasResult ? '' : ' running';
+      const label = isError ? 'error' : hasResult ? 'done' : 'running';
       const summary = seg.summary || (seg.input ? JSON.stringify(seg.input) : '');
       cards.push(
-        `<details class="tool-card${isError ? ' error' : ''}">` +
-          `<summary><span class="tname">${esc(seg.toolName)}</span><span class="tsum">${esc(summary)}</span><span>${isError ? 'error' : resultOutput ? 'done' : 'running…'}</span></summary>` +
+        `<details class="tool-card${cls}">` +
+          `<summary>${toolIconSvg(seg.toolName)}<span class="tname">${esc(seg.toolName)}</span><span class="tsum">${esc(summary)}</span><span class="tool-state">${label}</span></summary>` +
           (resultOutput ? `<pre>${esc(resultOutput)}</pre>` : '') +
         `</details>`
       );
     } else if (seg.type === 'tool-result') {
       cards.push(
         `<details class="tool-card${seg.isError ? ' error' : ''}">` +
-          `<summary><span class="tname">${esc(seg.toolName)}</span><span class="tsum">tool output</span></summary>` +
+          `<summary>${toolIconSvg(seg.toolName)}<span class="tname">${esc(seg.toolName)}</span><span class="tsum">tool output</span><span class="tool-state">${seg.isError ? 'error' : 'done'}</span></summary>` +
           `<pre>${esc(seg.output)}</pre>` +
         `</details>`
       );
@@ -190,15 +248,20 @@ function scrollToBottom() {
   sc.scrollTop = sc.scrollHeight;
 }
 
+function updateSendEnabled() {
+  const hasText = $('promptInput').value.trim() !== '';
+  $('sendBtn').disabled = !hasText || Boolean(state.snapshot?.isRunning);
+}
+
 // ---------- Rendering ----------
 
 function renderSnapshot(snap) {
   state.snapshot = snap;
-  $('versionLabel').textContent = `v${snap.version} · Local Studio`;
+  $('versionLabel').textContent = `v${snap.version}`;
   $('cwdLabel').textContent = snap.cwd;
-  $('cwdLabel').title = snap.cwd;
+  $('welcomeCwdChip').title = snap.cwd;
 
-  // Model pill
+  // Model selector pill
   const pill = $('modelPillBtn');
   if (snap.model.providerId && snap.model.modelId) {
     pill.classList.remove('unconfigured');
@@ -210,18 +273,21 @@ function renderSnapshot(snap) {
     $('navProviderPill').textContent = 'setup';
   }
 
-  // Vertex GCP pill
+  // Vertex GCP chip
   const vPill = $('vertexPill');
   if (snap.model.vertexProject) {
-    vPill.textContent = `GCP: ${snap.model.vertexProject} (${snap.model.vertexLocation || 'global'})`;
+    vPill.textContent = `${snap.model.vertexProject} · ${snap.model.vertexLocation || 'global'}`;
     vPill.classList.remove('hidden');
   } else {
     vPill.classList.add('hidden');
   }
 
-  // Effort
-  $('effortSelect').value = snap.effort || 'medium';
+  // Effort segmented control
+  const curEffort = snap.effort || 'medium';
   $('effortWrap').classList.toggle('hidden', !snap.model.supportsEffort);
+  document.querySelectorAll('.seg-btn[data-effort]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.effort === curEffort);
+  });
 
   // Tokens & Undo
   const tok = snap.session?.usage?.totalTokens || 0;
@@ -230,7 +296,7 @@ function renderSnapshot(snap) {
   $('undoBadge').textContent = String(snap.undoCount);
   $('undoBadge').classList.toggle('hidden', snap.undoCount === 0);
 
-  // Nav pills
+  // Nav counts
   const mcpConnected = (snap.mcpStatuses || []).filter((s) => s.state === 'connected').length;
   $('navMcpPill').textContent = `${mcpConnected}/${(snap.mcpStatuses || []).length}`;
   $('navSkillsPill').textContent = String((snap.skills || []).length);
@@ -238,7 +304,7 @@ function renderSnapshot(snap) {
   // Update banner
   const upd = snap.updateStatus;
   if (upd && upd.status === 'update-available') {
-    $('updateBannerText').textContent = `Update available: v${upd.currentVersion} → v${upd.latestVersion}`;
+    $('updateBannerText').textContent = `v${upd.latestVersion} available`;
     $('updateBanner').classList.remove('hidden');
   } else {
     $('updateBanner').classList.add('hidden');
@@ -249,7 +315,7 @@ function renderSnapshot(snap) {
   $('sessionsCount').textContent = String(sessions.length);
   const sList = $('sessionsList');
   if (sessions.length === 0) {
-    sList.innerHTML = '<div style="padding:8px 6px;font-size:12.5px;color:var(--dim)">No saved sessions in this folder yet.</div>';
+    sList.innerHTML = '<div class="sessions-empty">Conversations in this workspace will appear here — shared with Astra CLI.</div>';
   } else {
     sList.innerHTML = sessions.map((s) => {
       const active = s.id === snap.session.id ? ' active' : '';
@@ -257,9 +323,11 @@ function renderSnapshot(snap) {
         `<div class="session-item${active}" data-sid="${esc(s.id)}">` +
           `<div class="session-info">` +
             `<div class="session-title">${esc(s.title)}</div>` +
-            `<div class="session-meta">${s.turnCount} turns · ${formatRelTime(s.updatedAt)}</div>` +
+            `<div class="session-meta">${s.turnCount} turn${s.turnCount === 1 ? '' : 's'} · ${formatRelTime(s.updatedAt)}</div>` +
           `</div>` +
-          `<button type="button" class="session-del" data-del-sid="${esc(s.id)}" title="Delete session">&times;</button>` +
+          `<button type="button" class="session-del" data-del-sid="${esc(s.id)}" title="Delete session" aria-label="Delete session">` +
+            `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>` +
+          `</button>` +
         `</div>`
       );
     }).join('');
@@ -268,27 +336,30 @@ function renderSnapshot(snap) {
   // Turns
   const turns = snap.session?.turns || [];
   $('welcomeView').classList.toggle('hidden', turns.length > 0 || snap.isRunning);
-  $('turnsList').innerHTML = turns.map((t) => {
+  $('turnsList').innerHTML = turns.map((t, idx) => {
     const metaParts = [];
     if (t.usage?.totalTokens) metaParts.push(`${t.usage.totalTokens.toLocaleString()} tok`);
     if (t.durationMs) metaParts.push(`${(t.durationMs / 1000).toFixed(1)}s`);
-    const metaHtml = metaParts.length ? `<div class="turn-meta"><span>${metaParts.join(' · ')}</span></div>` : '';
     return (
       `<div class="turn">` +
-        `<div class="msg-user">${esc(t.userPrompt)}</div>` +
+        `<div class="msg-user-wrap"><div class="msg-user">${esc(t.userPrompt)}</div></div>` +
         `<div class="msg-assistant${t.isSystemNotice ? ' notice' : ''}">` +
-          `<div class="segments">${renderSegmentsHTML(t.segments)}</div>` +
-          `<div class="markdown">${renderMarkdown(t.agentResponse)}</div>` +
-          metaHtml +
+          `<div class="asst-avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><use href="#astra-emblem" /></svg></div>` +
+          `<div class="asst-body">` +
+            `<div class="segments">${renderSegmentsHTML(t.segments)}</div>` +
+            `<div class="markdown">${renderMarkdown(t.agentResponse)}</div>` +
+            `<div class="turn-foot">` +
+              `<button type="button" class="copy-turn-btn" data-copy-turn="${idx}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy</button>` +
+              (metaParts.length ? `<span>${metaParts.join(' · ')}</span>` : '') +
+            `</div>` +
+          `</div>` +
         `</div>` +
       `</div>`
     );
   }).join('');
 
-  // Running state
   setRunningUI(Boolean(snap.isRunning));
 
-  // Pending permission
   if (snap.pendingPermission) {
     showPermissionBanner(snap.pendingPermission);
   } else {
@@ -304,7 +375,8 @@ function setRunningUI(running) {
   $('promptInput').disabled = running;
   $('compactBtn').disabled = running;
   $('newSessionBtn').disabled = running;
-  $('composerHint').textContent = running ? 'Generating… press Esc to cancel' : 'Enter to send';
+  $('composerHint').textContent = running ? 'Press Esc to stop generation' : 'Enter to send · Shift+Enter newline';
+  updateSendEnabled();
 
   if (running) {
     if (!state.runStartedAt) state.runStartedAt = Date.now();
@@ -351,9 +423,7 @@ function showPermissionBanner(perm) {
 function connectEvents() {
   const es = new EventSource('/api/events', { withCredentials: true });
 
-  es.addEventListener('state', (e) => {
-    renderSnapshot(JSON.parse(e.data));
-  });
+  es.addEventListener('state', (e) => renderSnapshot(JSON.parse(e.data)));
 
   es.addEventListener('run-start', (e) => {
     const data = JSON.parse(e.data);
@@ -386,18 +456,12 @@ function connectEvents() {
   });
 
   es.addEventListener('activity', (e) => {
-    const act = JSON.parse(e.data);
-    const label = describeActivity(act);
+    const label = describeActivity(JSON.parse(e.data));
     if (label) $('activityText').textContent = label;
   });
 
-  es.addEventListener('permission-request', (e) => {
-    showPermissionBanner(JSON.parse(e.data));
-  });
-
-  es.addEventListener('permission-resolved', () => {
-    $('permBanner').classList.add('hidden');
-  });
+  es.addEventListener('permission-request', (e) => showPermissionBanner(JSON.parse(e.data)));
+  es.addEventListener('permission-resolved', () => $('permBanner').classList.add('hidden'));
 
   es.addEventListener('turn-complete', (e) => {
     const data = JSON.parse(e.data);
@@ -437,12 +501,10 @@ async function openConfigModal() {
   try {
     const data = await api('/api/config');
     state.configData = data;
-
     const pSel = $('cfgProvider');
     pSel.innerHTML = Object.values(data.providers)
       .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
       .join('');
-
     const activePid =
       data.activeProvider && data.providers[data.activeProvider]
         ? data.activeProvider
@@ -492,7 +554,6 @@ function populateConfigFields(pid) {
     ? 'Supports Vertex Gemini models and Claude-on-Vertex (claude-*) via Google ADC'
     : 'Saved locally to ~/.astra/config.json — works with any provider model ID';
 
-  // API Key fields
   $('cfgApiKeyWrap').classList.toggle('hidden', !prov.requiresApiKey);
   $('cfgApiKey').value = '';
   if (prov.requiresApiKey) {
@@ -510,7 +571,6 @@ function populateConfigFields(pid) {
     }
   }
 
-  // Vertex GCP ADC fields
   $('cfgVertexWrap').classList.toggle('hidden', !isVertex);
   if (isVertex) {
     const adc = data.adc || { detected: false, source: 'none' };
@@ -534,8 +594,8 @@ function populateConfigFields(pid) {
     const presets = data.vertexLocationPresets || ['global', 'us-central1'];
     const locSel = $('cfgVertexLocation');
     locSel.innerHTML = [
-      ...presets.map((l) => `<option value="${esc(l)}">${esc(l === 'global' ? 'global (recommended for Gemini 3/4)' : l)}</option>`),
-      `<option value="${CUSTOM_LOC}">+ Enter custom region…</option>`,
+      ...presets.map((l) => `<option value="${esc(l)}">${esc(l === 'global' ? 'global (recommended)' : l)}</option>`),
+      `<option value="${CUSTOM_LOC}">+ Custom region…</option>`,
     ].join('');
 
     const curLoc = prov.vertexLocation || 'global';
@@ -551,16 +611,10 @@ function populateConfigFields(pid) {
   }
 }
 
-async function openMcpModal() {
-  renderMcpList(state.snapshot?.mcpStatuses || []);
-  $('mcpError').classList.add('hidden');
-  openModal('mcpModal');
-}
-
 function renderMcpList(servers) {
   const list = $('mcpList');
   if (!servers || servers.length === 0) {
-    list.innerHTML = '<div style="font-size:13px;color:var(--dim)">No MCP servers configured yet. Add a local stdio or HTTP/HTTPS connector below.</div>';
+    list.innerHTML = '<div style="font-size:13px;color:var(--dim)">No MCP connectors configured yet. Add a local stdio or HTTP/HTTPS server below.</div>';
     return;
   }
   list.innerHTML = servers.map((s) => {
@@ -570,30 +624,36 @@ function renderMcpList(servers) {
     return (
       `<div class="list-row">` +
         `<div class="list-row-info">` +
-          `<div class="list-row-title"><span class="state-dot ${esc(s.state)}"></span>${esc(s.name)} <span class="pill">${esc(s.scope)}</span></div>` +
+          `<div class="list-row-title"><span class="state-dot ${esc(s.state)}"></span>${esc(s.name)} <span class="side-badge">${esc(s.scope)}</span></div>` +
           `<div class="list-row-sub" title="${esc(sub)}">${esc(sub)}</div>` +
         `</div>` +
         `<div class="list-row-actions">` +
           (s.scope === 'global'
             ? `<button type="button" class="btn small" data-mcp-toggle="${esc(s.name)}" data-enabled="${!s.enabled}">${s.enabled ? 'Disable' : 'Enable'}</button>` +
               `<button type="button" class="btn small danger" data-mcp-del="${esc(s.name)}">Remove</button>`
-            : '<span class="pill">project</span>') +
+            : '<span class="side-badge">project</span>') +
         `</div>` +
       `</div>`
     );
   }).join('');
 }
 
+function openMcpModal() {
+  renderMcpList(state.snapshot?.mcpStatuses || []);
+  $('mcpError').classList.add('hidden');
+  openModal('mcpModal');
+}
+
 function openSkillsModal() {
   const list = $('skillsList');
   const skills = state.snapshot?.skills || [];
   if (skills.length === 0) {
-    list.innerHTML = '<div style="font-size:13px;color:var(--dim)">No skills discovered yet. Create one below to scaffold a SKILL.md template.</div>';
+    list.innerHTML = '<div style="font-size:13px;color:var(--dim)">No skills found yet. Create one below to scaffold a SKILL.md workflow.</div>';
   } else {
     list.innerHTML = skills.map((s) => (
       `<div class="list-row">` +
         `<div class="list-row-info">` +
-          `<div class="list-row-title">/${esc(s.name)} <span class="pill">${esc(s.scope)}</span></div>` +
+          `<div class="list-row-title">/${esc(s.name)} <span class="side-badge">${esc(s.scope)}</span></div>` +
           `<div class="list-row-sub">${esc(s.description)}</div>` +
         `</div>` +
         `<div class="list-row-actions">` +
@@ -617,7 +677,7 @@ async function openDiffModal() {
   }
 }
 
-// ---------- Autocomplete (/ commands & skills, @ workspace files) ----------
+// ---------- Autocomplete ----------
 
 function hidePopup() {
   state.popupMode = null;
@@ -631,7 +691,6 @@ function updateAutocomplete() {
   const caret = input.selectionStart ?? val.length;
   const before = val.slice(0, caret);
 
-  // Slash command/skill palette at start of input
   if (/^\/[^\s]*$/.test(before)) {
     const q = before.slice(1).toLowerCase();
     const skillItems = (state.snapshot?.skills || []).map((s) => ({
@@ -656,7 +715,6 @@ function updateAutocomplete() {
     }
   }
 
-  // @file mention anywhere
   const atMatch = /(?:^|\s)@([^\s]*)$/.exec(before);
   if (atMatch) {
     const q = atMatch[1].toLowerCase();
@@ -666,7 +724,7 @@ function updateAutocomplete() {
       .map((f) => ({
         insert: `@${f} `,
         label: `@${f}`,
-        desc: 'Attach workspace file',
+        desc: 'Attach file',
         replaceLen: atMatch[1].length + 1,
       }));
     if (files.length > 0) {
@@ -707,6 +765,7 @@ function applyPopupSelection(idx) {
   }
   hidePopup();
   autoResizeInput();
+  updateSendEnabled();
   input.focus();
 }
 
@@ -725,25 +784,24 @@ async function sendPrompt() {
 
   hidePopup();
 
-  // Client-side shortcuts for instant UI modals & actions
-  if (raw === '/config') { input.value = ''; autoResizeInput(); void openConfigModal(); return; }
-  if (raw === '/mcp') { input.value = ''; autoResizeInput(); void openMcpModal(); return; }
-  if (raw === '/skills') { input.value = ''; autoResizeInput(); openSkillsModal(); return; }
-  if (raw === '/diff') { input.value = ''; autoResizeInput(); void openDiffModal(); return; }
+  if (raw === '/config') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openConfigModal(); return; }
+  if (raw === '/mcp') { input.value = ''; autoResizeInput(); updateSendEnabled(); openMcpModal(); return; }
+  if (raw === '/skills') { input.value = ''; autoResizeInput(); updateSendEnabled(); openSkillsModal(); return; }
+  if (raw === '/diff') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openDiffModal(); return; }
   if (raw === '/new' || raw === '/clear') {
-    input.value = ''; autoResizeInput();
+    input.value = ''; autoResizeInput(); updateSendEnabled();
     await api('/api/sessions/new', { method: 'POST' });
-    showToast('Started a fresh session');
+    showToast('Started a new session');
     return;
   }
   if (raw === '/undo') {
-    input.value = ''; autoResizeInput();
+    input.value = ''; autoResizeInput(); updateSendEnabled();
     await handleUndo();
     return;
   }
   if (raw === '/compact' || raw.startsWith('/compact ')) {
     const focus = raw.slice('/compact'.length).trim();
-    input.value = ''; autoResizeInput();
+    input.value = ''; autoResizeInput(); updateSendEnabled();
     await handleCompact(focus);
     return;
   }
@@ -751,6 +809,7 @@ async function sendPrompt() {
   input.value = '';
   state.historyIdx = -1;
   autoResizeInput();
+  updateSendEnabled();
   try {
     await api('/api/chat', {
       method: 'POST',
@@ -807,14 +866,44 @@ $('newSessionBtn').addEventListener('click', async () => {
   showToast('Started a new session');
 });
 
+$('collapseSidebarBtn').addEventListener('click', () => {
+  if (window.innerWidth <= 860) $('sidebar').classList.remove('open');
+  else $('appShell').classList.toggle('sidebar-collapsed');
+});
+$('expandSidebarBtn').addEventListener('click', () => {
+  if (window.innerWidth <= 860) $('sidebar').classList.toggle('open');
+  else $('appShell').classList.remove('sidebar-collapsed');
+});
+
+$('themeToggleBtn').addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  applyTheme(cur === 'light' ? 'dark' : 'light');
+});
+
 $('openConfigBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); void openConfigModal(); });
 $('modelPillBtn').addEventListener('click', () => void openConfigModal());
-$('openMcpBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); void openMcpModal(); });
+$('openMcpBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); openMcpModal(); });
 $('openSkillsBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); openSkillsModal(); });
 $('openDiffBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); void openDiffModal(); });
 $('undoBtn').addEventListener('click', () => void handleUndo());
 $('compactBtn').addEventListener('click', () => void handleCompact());
-$('toggleSidebarBtn').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+
+$('insertFileBtn').addEventListener('click', () => {
+  const input = $('promptInput');
+  const prefix = input.value && !input.value.endsWith(' ') ? ' @' : '@';
+  input.value += prefix;
+  input.focus();
+  updateSendEnabled();
+  updateAutocomplete();
+});
+
+$('insertSlashBtn').addEventListener('click', () => {
+  const input = $('promptInput');
+  input.value = '/';
+  input.focus();
+  updateSendEnabled();
+  updateAutocomplete();
+});
 
 $('checkUpdateBtn').addEventListener('click', async () => {
   try {
@@ -832,13 +921,16 @@ $('checkUpdateBtn').addEventListener('click', async () => {
   }
 });
 
-$('effortSelect').addEventListener('change', async (e) => {
+// Effort segmented buttons
+$('effortWrap').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.seg-btn[data-effort]');
+  if (!btn) return;
   try {
     await api('/api/effort', {
       method: 'POST',
-      body: JSON.stringify({ effort: e.target.value }),
+      body: JSON.stringify({ effort: btn.dataset.effort }),
     });
-    showToast(`Reasoning effort set to ${e.target.value}`);
+    showToast(`Reasoning effort set to ${btn.dataset.effort}`);
   } catch (err) {
     showToast(err.message);
   }
@@ -848,17 +940,24 @@ $('permAllowOnceBtn').addEventListener('click', () => void resolvePermission('al
 $('permAllowSessionBtn').addEventListener('click', () => void resolvePermission('allow-session'));
 $('permDenyBtn').addEventListener('click', () => void resolvePermission('deny'));
 
-// Welcome cards
+// Welcome starter cards
 $('welcomeView').addEventListener('click', (e) => {
-  const card = e.target.closest('.welcome-card');
+  const card = e.target.closest('.starter-card');
   if (!card) return;
   if (card.dataset.action === 'config') void openConfigModal();
-  else if (card.dataset.action === 'mcp') void openMcpModal();
+  else if (card.dataset.action === 'mcp') openMcpModal();
   else if (card.dataset.action === 'skills') openSkillsModal();
-  else if (card.dataset.insert) {
+  else if (card.dataset.prompt) {
+    const input = $('promptInput');
+    input.value = card.dataset.prompt;
+    autoResizeInput();
+    updateSendEnabled();
+    input.focus();
+  } else if (card.dataset.insert) {
     const input = $('promptInput');
     input.value = card.dataset.insert;
     input.focus();
+    updateSendEnabled();
     updateAutocomplete();
   }
 });
@@ -888,23 +987,33 @@ $('sessionsList').addEventListener('click', async (e) => {
   }
 });
 
-// Copy code buttons in markdown
+// Copy code & copy response buttons
 $('chatScroll').addEventListener('click', async (e) => {
-  const btn = e.target.closest('.copy-code-btn');
-  if (!btn) return;
-  const code = btn.closest('.code-block')?.querySelector('code')?.textContent || '';
-  try {
-    await navigator.clipboard.writeText(code);
-    btn.textContent = 'Copied';
-    setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
-  } catch {
-    showToast('Copy failed');
+  const codeBtn = e.target.closest('.copy-code-btn');
+  if (codeBtn) {
+    const code = codeBtn.closest('.code-block')?.querySelector('code')?.textContent || '';
+    try {
+      await navigator.clipboard.writeText(code);
+      codeBtn.textContent = 'Copied';
+      setTimeout(() => { codeBtn.textContent = 'Copy'; }, 1400);
+    } catch { showToast('Copy failed'); }
+    return;
+  }
+  const turnBtn = e.target.closest('[data-copy-turn]');
+  if (turnBtn) {
+    const idx = Number(turnBtn.dataset.copyTurn);
+    const text = state.snapshot?.session?.turns?.[idx]?.agentResponse || '';
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Copied response to clipboard');
+    } catch { showToast('Copy failed'); }
   }
 });
 
 // Composer keyboard handling
 $('promptInput').addEventListener('input', () => {
   autoResizeInput();
+  updateSendEnabled();
   updateAutocomplete();
 });
 
@@ -940,7 +1049,6 @@ $('promptInput').addEventListener('keydown', (e) => {
     return;
   }
 
-  // Prompt history recall (↑/↓ on single-line input)
   const hist = state.snapshot?.promptHistory || [];
   const input = $('promptInput');
   if (e.key === 'ArrowUp' && !input.value.includes('\n') && hist.length > 0) {
@@ -953,6 +1061,7 @@ $('promptInput').addEventListener('keydown', (e) => {
     }
     input.value = hist[state.historyIdx] || '';
     autoResizeInput();
+    updateSendEnabled();
   } else if (e.key === 'ArrowDown' && state.historyIdx !== -1 && !input.value.includes('\n')) {
     e.preventDefault();
     if (state.historyIdx < hist.length - 1) {
@@ -963,6 +1072,7 @@ $('promptInput').addEventListener('keydown', (e) => {
       input.value = state.draftBackup;
     }
     autoResizeInput();
+    updateSendEnabled();
   }
 });
 
@@ -971,12 +1081,22 @@ $('autocompletePopup').addEventListener('click', (e) => {
   if (btn) applyPopupSelection(Number(btn.dataset.pidx));
 });
 
-// Modal close & global Esc
+// Modal close & global shortcuts
 document.querySelectorAll('[data-close-modal]').forEach((btn) => btn.addEventListener('click', closeModals));
 $('modalBackdrop').addEventListener('click', (e) => {
   if (e.target === $('modalBackdrop')) closeModals();
 });
 document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    void openConfigModal();
+    return;
+  }
+  if (e.altKey && e.key.toLowerCase() === 'n' && !state.snapshot?.isRunning) {
+    e.preventDefault();
+    void api('/api/sessions/new', { method: 'POST' }).then(() => showToast('Started a new session'));
+    return;
+  }
   if (e.key === 'Escape') {
     if (!$('modalBackdrop').classList.contains('hidden')) {
       closeModals();
@@ -1095,6 +1215,7 @@ $('skillsList').addEventListener('click', (e) => {
   input.value = `/${btn.dataset.useSkill} `;
   input.focus();
   autoResizeInput();
+  updateSendEnabled();
 });
 
 $('skillCreateForm').addEventListener('submit', async (e) => {
@@ -1122,6 +1243,7 @@ $('skillsReloadBtn').addEventListener('click', async () => {
 
 // ---------- Boot ----------
 async function boot() {
+  initTheme();
   try {
     const snap = await api('/api/state');
     renderSnapshot(snap);

@@ -1,118 +1,234 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Astra — Agentic Studio by MORE</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1' y1='0' y2='1'%3E%3Cstop offset='0' stop-color='%23f26522'/%3E%3Cstop offset='.5' stop-color='%23f26522'/%3E%3Cstop offset='.5' stop-color='%2338bdf8'/%3E%3Cstop offset='1' stop-color='%2338bdf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Ctext x='16' y='21.5' font-family='monospace' font-weight='800' font-size='15' text-anchor='middle' fill='%230b0d12'%3EA%3C/text%3E%3C/svg%3E" />
+  <title>Astra — Studio by MORE</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230d1017'/%3E%3Cpath d='M30 13c-6.5 0-11 4.2-11.5 9.8-3.2 1.2-5.5 4.4-5.5 8.2 0 3.3 1.7 6.2 4.3 7.7-.2 5.4 3.9 10.3 9.7 10.3h3V13z' fill='%23F26522'/%3E%3Cpath d='M34 13c6.5 0 11 4.2 11.5 9.8 3.2 1.2 5.5 4.4 5.5 8.2 0 3.3-1.7 6.2-4.3 7.7.2 5.4-3.9 10.3-9.7 10.3h-3V13z' fill='%2338BDF8'/%3E%3Cpath d='M18 44c8-6 18-13 28-23' stroke='%23F8FAFC' stroke-width='4.2' stroke-linecap='round' fill='none'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="shell">
+  <!-- Reusable SVG symbols -->
+  <svg class="svg-defs" aria-hidden="true">
+    <defs>
+      <linearGradient id="astraOrange" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#F97316" />
+        <stop offset="100%" stop-color="#EA580C" />
+      </linearGradient>
+      <linearGradient id="astraBlue" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#38BDF8" />
+        <stop offset="100%" stop-color="#1E88E5" />
+      </linearGradient>
+      <symbol id="astra-emblem" viewBox="0 0 64 64">
+        <!-- Left hemisphere (warm MORE orange neural lobe + circuit pins) -->
+        <path d="M30.2 12.5c-5.8 0-10.3 3.7-11.2 8.9-3.4 1.3-5.8 4.6-5.8 8.6 0 3.3 1.6 6.2 4.2 7.8-.2 5.4 4.1 10.2 9.8 10.2h3V12.5z" fill="url(#astraOrange)" />
+        <g stroke="#FDBA74" stroke-width="1.6" stroke-linecap="round" opacity="0.85">
+          <line x1="7.5" y1="25" x2="13.5" y2="25" />
+          <line x1="6" y1="32" x2="13" y2="32" />
+          <line x1="9" y1="39" x2="16.5" y2="39" />
+          <circle cx="6.5" cy="25" r="1.4" fill="#FDBA74" stroke="none" />
+          <circle cx="5" cy="32" r="1.4" fill="#FDBA74" stroke="none" />
+          <circle cx="8" cy="39" r="1.4" fill="#FDBA74" stroke="none" />
+        </g>
+        <g stroke="#9A3412" stroke-width="1.5" stroke-linecap="round" fill="none" opacity="0.55">
+          <path d="M25 19c-2.5 1.2-3.5 3.6-2 5.8" />
+          <path d="M20 29c2.4 0 4 1.5 4 3.5" />
+          <path d="M25.5 41c-2.2-.8-3.8-2.4-3.8-4.5" />
+        </g>
+        <!-- Right hemisphere (electric MORE blue neural lobe + circuit pins) -->
+        <path d="M33.8 12.5c5.8 0 10.3 3.7 11.2 8.9 3.4 1.3 5.8 4.6 5.8 8.6 0 3.3-1.6 6.2-4.2 7.8.2 5.4-4.1 10.2-9.8 10.2h-3V12.5z" fill="url(#astraBlue)" />
+        <g stroke="#7DD3FC" stroke-width="1.6" stroke-linecap="round" opacity="0.85">
+          <line x1="50.5" y1="25" x2="56.5" y2="25" />
+          <line x1="51" y1="32" x2="58" y2="32" />
+          <line x1="47.5" y1="39" x2="55" y2="39" />
+          <circle cx="57.5" cy="25" r="1.4" fill="#7DD3FC" stroke="none" />
+          <circle cx="59" cy="32" r="1.4" fill="#7DD3FC" stroke="none" />
+          <circle cx="56" cy="39" r="1.4" fill="#7DD3FC" stroke="none" />
+        </g>
+        <g stroke="#075985" stroke-width="1.5" stroke-linecap="round" fill="none" opacity="0.55">
+          <path d="M39 19c2.5 1.2 3.5 3.6 2 5.8" />
+          <path d="M44 29c-2.4 0-4 1.5-4 3.5" />
+          <path d="M38.5 41c2.2-.8 3.8-2.4 3.8-4.5" />
+        </g>
+        <!-- Signature white neural swoosh sweeping bottom-left to upper-right -->
+        <path d="M16.5 44.5C25 38 35.5 29.5 47.5 19.5" stroke="#F8FAFC" stroke-width="3.6" stroke-linecap="round" fill="none" />
+        <circle cx="47.5" cy="19.5" r="2.2" fill="#F8FAFC" />
+      </symbol>
+    </defs>
+  </svg>
+
+  <div class="shell" id="appShell">
     <!-- Sidebar -->
     <aside class="sidebar" id="sidebar">
-      <div class="brand-head">
-        <div class="brand-mark" aria-hidden="true"><span></span><span></span></div>
-        <div class="brand-meta">
-          <div class="brand-title">ASTRA <span class="more-badge">by MORE</span></div>
-          <div class="brand-ver" id="versionLabel">v0.8.0 · Local Studio</div>
+      <div class="brand-lockup">
+        <div class="brand-emblem">
+          <svg viewBox="0 0 64 64"><use href="#astra-emblem" /></svg>
         </div>
+        <div class="brand-copy">
+          <div class="brand-name">Astra</div>
+          <div class="brand-sub"><span class="brand-more">by MORE</span><span class="dot-sep">·</span><span id="versionLabel">v0.8.1</span></div>
+        </div>
+        <button type="button" class="icon-btn subtle" id="collapseSidebarBtn" title="Toggle sidebar" aria-label="Collapse sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
       </div>
 
       <div class="update-banner hidden" id="updateBanner">
-        <span id="updateBannerText">Update available</span>
+        <div class="update-banner-top">
+          <span class="update-dot"></span>
+          <span id="updateBannerText">Update available</span>
+        </div>
         <code>astra update</code>
       </div>
 
-      <button type="button" class="btn primary full" id="newSessionBtn">+ New Session</button>
+      <button type="button" class="new-chat-btn" id="newSessionBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>New Session</span>
+        <kbd>Alt+N</kbd>
+      </button>
 
-      <div class="side-section">
-        <div class="side-label">Workspace Tools</div>
-        <div class="nav-list">
-          <button type="button" class="nav-item" id="openConfigBtn">
-            <span>Provider &amp; Model</span>
-            <span class="pill" id="navProviderPill">—</span>
+      <div class="side-block">
+        <div class="side-heading">Workspace</div>
+        <nav class="side-nav">
+          <button type="button" class="side-item" id="openConfigBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+            <span class="side-item-label">Provider &amp; Model</span>
+            <span class="side-badge" id="navProviderPill">—</span>
           </button>
-          <button type="button" class="nav-item" id="openMcpBtn">
-            <span>MCP Connectors</span>
-            <span class="pill" id="navMcpPill">0</span>
+          <button type="button" class="side-item" id="openMcpBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>
+            <span class="side-item-label">MCP Connectors</span>
+            <span class="side-badge" id="navMcpPill">0/0</span>
           </button>
-          <button type="button" class="nav-item" id="openSkillsBtn">
-            <span>Agent Skills</span>
-            <span class="pill" id="navSkillsPill">0</span>
+          <button type="button" class="side-item" id="openSkillsBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <span class="side-item-label">Agent Skills</span>
+            <span class="side-badge" id="navSkillsPill">0</span>
           </button>
-          <button type="button" class="nav-item" id="openDiffBtn">
-            <span>Git Diff</span>
-            <span class="pill">git</span>
+          <button type="button" class="side-item" id="openDiffBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+            <span class="side-item-label">Git Diff</span>
           </button>
-        </div>
+        </nav>
       </div>
 
-      <div class="side-section sessions-section">
-        <div class="side-label">
+      <div class="side-block sessions-block">
+        <div class="side-heading">
           <span>Sessions</span>
-          <span class="muted" id="sessionsCount">0</span>
+          <span class="side-count" id="sessionsCount">0</span>
         </div>
         <div class="sessions-list" id="sessionsList"></div>
       </div>
 
       <div class="side-footer">
-        <button type="button" class="btn ghost small" id="checkUpdateBtn">Check Updates</button>
-        <span class="sec-pill" title="Bound strictly to 127.0.0.1 with HttpOnly session cookie">127.0.0.1</span>
+        <div class="local-status" title="Loopback-only server on 127.0.0.1 with HttpOnly session auth">
+          <span class="local-dot"></span>
+          <span>127.0.0.1</span>
+        </div>
+        <div class="footer-actions">
+          <button type="button" class="icon-btn subtle" id="themeToggleBtn" title="Switch light / dark theme" aria-label="Switch theme">
+            <svg id="themeSunIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+            <svg id="themeMoonIcon" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+          <button type="button" class="icon-btn subtle" id="checkUpdateBtn" title="Check npm for Astra updates" aria-label="Check updates">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
+        </div>
       </div>
     </aside>
 
-    <!-- Main workspace -->
+    <!-- Main Studio Stage -->
     <main class="main">
       <header class="topbar">
         <div class="topbar-left">
-          <button type="button" class="icon-btn mobile-only" id="toggleSidebarBtn" aria-label="Toggle sidebar">☰</button>
-          <button type="button" class="model-pill" id="modelPillBtn" title="Click to configure provider &amp; model">
-            <span class="dot"></span>
-            <span id="activeModelLabel">Unconfigured (/config)</span>
+          <button type="button" class="icon-btn subtle" id="expandSidebarBtn" title="Open sidebar" aria-label="Open sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
           </button>
-          <span class="vertex-pill hidden" id="vertexPill"></span>
-          <span class="cwd-label" id="cwdLabel" title="Active workspace directory"></span>
+          <button type="button" class="model-selector" id="modelPillBtn" title="Configure provider &amp; model (Ctrl+K)">
+            <span class="status-dot"></span>
+            <span class="model-text" id="activeModelLabel">Configure Provider</span>
+            <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <span class="vertex-chip hidden" id="vertexPill"></span>
         </div>
+
         <div class="topbar-right">
-          <label class="effort-wrap" id="effortWrap" title="Reasoning effort level">
-            <span>Effort</span>
-            <select id="effortSelect">
-              <option value="auto">auto</option>
-              <option value="low">low</option>
-              <option value="medium">medium</option>
-              <option value="high">high</option>
-            </select>
-          </label>
-          <button type="button" class="btn small" id="compactBtn" title="Compact older turns into structured working memory">Compact</button>
-          <button type="button" class="btn small" id="undoBtn" disabled title="Revert file changes from the last agent turn">Undo <span class="badge-num hidden" id="undoBadge">0</span></button>
-          <span class="tok-pill" id="tokensLabel" title="Session token usage">0 tok</span>
+          <div class="effort-segmented" id="effortWrap" role="group" aria-label="Reasoning effort">
+            <button type="button" class="seg-btn" data-effort="auto">Auto</button>
+            <button type="button" class="seg-btn" data-effort="low">Low</button>
+            <button type="button" class="seg-btn" data-effort="medium">Med</button>
+            <button type="button" class="seg-btn" data-effort="high">High</button>
+          </div>
+          <div class="topbar-divider"></div>
+          <button type="button" class="tool-btn" id="compactBtn" title="Compact older turns into structured working memory">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            <span>Compact</span>
+          </button>
+          <button type="button" class="tool-btn" id="undoBtn" disabled title="Revert file changes from the last agent turn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+            <span>Undo</span>
+            <span class="count-pill hidden" id="undoBadge">0</span>
+          </button>
+          <span class="tok-chip" id="tokensLabel" title="Session token usage">0 tok</span>
         </div>
       </header>
 
       <section class="chat-scroll" id="chatScroll">
+        <div class="ambient-glow" aria-hidden="true"></div>
         <div class="chat-inner" id="chatInner">
-          <!-- Welcome screen rendered when turns.length === 0 -->
+          <!-- Welcome screen -->
           <div class="welcome" id="welcomeView">
-            <div class="welcome-mark"><span></span><span></span></div>
-            <h1>ASTRA Studio</h1>
-            <p class="welcome-sub">Agentic coding &amp; research workspace synced with your Astra CLI sessions, MCP connectors, skills, and permissions.</p>
-            <div class="welcome-grid">
-              <button type="button" class="welcome-card" data-action="config">
-                <b>10 LLM Providers + GCP Vertex ADC</b>
-                <span>Switch between OpenAI, Anthropic, Gemini, Vertex AI, DeepSeek, Ollama &amp; custom models.</span>
+            <div class="welcome-hero-emblem">
+              <svg viewBox="0 0 64 64"><use href="#astra-emblem" /></svg>
+            </div>
+            <h1>What are we building?</h1>
+            <div class="welcome-context">
+              <span class="ctx-chip" id="welcomeCwdChip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <span id="cwdLabel">—</span>
+              </span>
+              <span class="ctx-chip subtle">Synced with Astra CLI</span>
+            </div>
+
+            <div class="starter-grid">
+              <button type="button" class="starter-card" data-prompt="Summarize the architecture of this workspace and point out the key entry points.">
+                <div class="starter-icon blue">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                </div>
+                <div class="starter-copy">
+                  <b>Explore this codebase</b>
+                  <span>Map modules, entry points, and architecture</span>
+                </div>
               </button>
-              <button type="button" class="welcome-card" data-insert="@">
-                <b>Attach Files with @mentions</b>
-                <span>Type <code>@</code> to fuzzy-search and attach workspace files directly into your prompt.</span>
+              <button type="button" class="starter-card" data-action="config">
+                <div class="starter-icon orange">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+                </div>
+                <div class="starter-copy">
+                  <b>Switch provider or Vertex ADC</b>
+                  <span>10 providers, custom models &amp; GCP ADC</span>
+                </div>
               </button>
-              <button type="button" class="welcome-card" data-action="skills">
-                <b>Run SKILL.md Workflows</b>
-                <span>Type <code>/</code> to invoke installed skills or scaffold new reusable workflows.</span>
+              <button type="button" class="starter-card" data-insert="@">
+                <div class="starter-icon slate">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                </div>
+                <div class="starter-copy">
+                  <b>Attach files with @mentions</b>
+                  <span>Fuzzy-search and pin workspace context</span>
+                </div>
               </button>
-              <button type="button" class="welcome-card" data-action="mcp">
-                <b>Local stdio &amp; HTTP/HTTPS MCP</b>
-                <span>Connect local tools or remote MCP servers behind Astra's explicit permission gate.</span>
+              <button type="button" class="starter-card" data-action="mcp">
+                <div class="starter-icon green">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>
+                </div>
+                <div class="starter-copy">
+                  <b>Connect MCP tools</b>
+                  <span>Local stdio &amp; HTTP/HTTPS connectors</span>
+                </div>
               </button>
             </div>
           </div>
@@ -121,14 +237,21 @@
 
           <!-- Live streaming turn -->
           <div class="turn assistant-live hidden" id="liveTurn">
-            <div class="msg-user" id="liveUserPrompt"></div>
+            <div class="msg-user-wrap">
+              <div class="msg-user" id="liveUserPrompt"></div>
+            </div>
             <div class="msg-assistant">
-              <div class="segments" id="liveSegments"></div>
-              <div class="markdown" id="liveMarkdown"></div>
-              <div class="activity-bar" id="activityBar">
-                <span class="pulse-dot"></span>
-                <span id="activityText">Contacting model…</span>
-                <span class="activity-timer" id="activityTimer">0s</span>
+              <div class="asst-avatar" aria-hidden="true">
+                <svg viewBox="0 0 64 64"><use href="#astra-emblem" /></svg>
+              </div>
+              <div class="asst-body">
+                <div class="segments" id="liveSegments"></div>
+                <div class="markdown" id="liveMarkdown"></div>
+                <div class="activity-pill" id="activityBar">
+                  <span class="activity-spinner"></span>
+                  <span class="activity-label" id="activityText">Contacting model…</span>
+                  <span class="activity-timer" id="activityTimer">0s</span>
+                </div>
               </div>
             </div>
           </div>
@@ -136,37 +259,56 @@
       </section>
 
       <!-- Permission approval banner -->
-      <div class="perm-overlay hidden" id="permBanner" role="alertdialog" aria-modal="true">
+      <div class="perm-dock hidden" id="permBanner" role="alertdialog" aria-modal="true">
         <div class="perm-card" id="permCard">
           <div class="perm-head">
-            <span class="perm-title">Tool Permission Required</span>
+            <div class="perm-head-left">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span class="perm-title">Permission Required</span>
+              <code class="perm-tool-chip" id="permToolName"></code>
+            </div>
             <span class="perm-risk hidden" id="permRiskBadge">HIGH RISK</span>
           </div>
-          <div class="perm-tool" id="permToolName"></div>
           <pre class="perm-summary" id="permSummary"></pre>
           <div class="perm-actions">
-            <button type="button" class="btn primary" id="permAllowOnceBtn">Allow Once</button>
-            <button type="button" class="btn" id="permAllowSessionBtn">Allow for Session</button>
-            <button type="button" class="btn danger" id="permDenyBtn">Deny</button>
+            <button type="button" class="btn primary small" id="permAllowOnceBtn">Allow Once</button>
+            <button type="button" class="btn small" id="permAllowSessionBtn">Allow for Session</button>
+            <button type="button" class="btn danger small" id="permDenyBtn">Deny</button>
           </div>
         </div>
       </div>
 
-      <!-- Composer -->
-      <footer class="composer-wrap">
+      <!-- Floating Composer Dock -->
+      <footer class="composer-dock">
         <div class="composer-inner">
           <div class="popup hidden" id="autocompletePopup" role="listbox"></div>
-          <div class="composer-box">
+          <div class="composer-surface">
             <textarea
               id="promptInput"
               rows="1"
-              placeholder="Ask Astra anything…  (/ for skills &amp; commands, @ to attach files, Shift+Enter for newline)"
+              placeholder="Message Astra…  (@ to attach files, / for skills &amp; commands)"
               autocomplete="off"
             ></textarea>
-            <div class="composer-actions">
-              <span class="composer-hint" id="composerHint">Enter to send</span>
-              <button type="button" class="btn danger hidden" id="stopBtn">Stop (Esc)</button>
-              <button type="button" class="btn primary" id="sendBtn">Send &rarr;</button>
+            <div class="composer-bar">
+              <div class="composer-tools">
+                <button type="button" class="mini-pill" id="insertFileBtn" title="Attach workspace file (@)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></svg>
+                  <span>Files</span>
+                </button>
+                <button type="button" class="mini-pill" id="insertSlashBtn" title="Run command or skill (/)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                  <span>Skills</span>
+                </button>
+                <span class="composer-hint" id="composerHint">Enter to send · Shift+Enter newline</span>
+              </div>
+              <div class="composer-send">
+                <button type="button" class="send-circle stop hidden" id="stopBtn" title="Stop generation (Esc)" aria-label="Stop generation">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
+                </button>
+                <button type="button" class="send-circle" id="sendBtn" disabled title="Send message (Enter)" aria-label="Send message">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -179,8 +321,11 @@
     <!-- Config Modal -->
     <div class="modal hidden" id="configModal" role="dialog" aria-modal="true">
       <div class="modal-head">
-        <h2>Configure Provider &amp; Model</h2>
-        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+        <div>
+          <h2>Provider &amp; Model</h2>
+          <p class="modal-sub">All 10 providers, custom model IDs, and Google Cloud Vertex ADC.</p>
+        </div>
+        <button type="button" class="icon-btn subtle" data-close-modal aria-label="Close">&times;</button>
       </div>
       <form id="configForm" class="modal-body">
         <div class="field">
@@ -197,24 +342,24 @@
           <small id="cfgCustomModelHint">Saved locally to ~/.astra/config.json</small>
         </div>
 
-        <!-- API Key section -->
         <div class="field hidden" id="cfgApiKeyWrap">
           <label for="cfgApiKey">API Key</label>
           <div class="status-note" id="cfgKeyStatus"></div>
-          <input id="cfgApiKey" type="password" placeholder="Leave blank to keep existing key / env var" autocomplete="off" />
-          <small>Saved with user-only permissions at ~/.astra/astra-cred.json (never sent back to browser).</small>
+          <input id="cfgApiKey" type="password" placeholder="Leave blank to keep existing key or env var" autocomplete="off" />
+          <small>Stored with user-only permissions at ~/.astra/astra-cred.json — never sent back to the browser.</small>
         </div>
 
-        <!-- Vertex GCP ADC section -->
-        <div class="hidden" id="cfgVertexWrap">
+        <div class="hidden stack" id="cfgVertexWrap">
           <div class="status-note" id="cfgAdcStatus"></div>
-          <div class="field">
-            <label for="cfgVertexProject">GCP Project ID</label>
-            <input id="cfgVertexProject" type="text" placeholder="my-gcp-project-id" />
-          </div>
-          <div class="field">
-            <label for="cfgVertexLocation">GCP Location</label>
-            <select id="cfgVertexLocation"></select>
+          <div class="two-col">
+            <div class="field">
+              <label for="cfgVertexProject">GCP Project ID</label>
+              <input id="cfgVertexProject" type="text" placeholder="my-gcp-project-id" />
+            </div>
+            <div class="field">
+              <label for="cfgVertexLocation">GCP Location</label>
+              <select id="cfgVertexLocation"></select>
+            </div>
           </div>
           <div class="field hidden" id="cfgVertexCustomLocWrap">
             <label for="cfgVertexCustomLoc">Custom Region</label>
@@ -233,17 +378,20 @@
     <!-- MCP Modal -->
     <div class="modal wide hidden" id="mcpModal" role="dialog" aria-modal="true">
       <div class="modal-head">
-        <h2>MCP Servers &amp; Connectors</h2>
+        <div>
+          <h2>MCP Connectors</h2>
+          <p class="modal-sub">Connect local stdio servers or Streamable HTTP/HTTPS endpoints.</p>
+        </div>
         <div class="modal-head-actions">
-          <button type="button" class="btn small" id="mcpReloadBtn">Reload All</button>
-          <button type="button" class="icon-btn" data-close-modal>&times;</button>
+          <button type="button" class="btn small" id="mcpReloadBtn">Reload</button>
+          <button type="button" class="icon-btn subtle" data-close-modal aria-label="Close">&times;</button>
         </div>
       </div>
       <div class="modal-body">
         <div class="mcp-list" id="mcpList"></div>
         <hr class="divider" />
-        <h3 class="sub-heading">Add Global MCP Connector (<code>~/.astra/mcp.json</code>)</h3>
-        <form id="mcpForm" class="mcp-form">
+        <div class="sub-heading">Add Global Connector <code>~/.astra/mcp.json</code></div>
+        <form id="mcpForm" class="stack">
           <div class="two-col">
             <div class="field">
               <label for="mcpName">Name</label>
@@ -252,14 +400,14 @@
             <div class="field">
               <label for="mcpTransport">Transport</label>
               <select id="mcpTransport">
-                <option value="http">HTTP / HTTPS (Streamable HTTP + SSE fallback)</option>
-                <option value="sse">SSE (Legacy Server-Sent Events)</option>
+                <option value="http">HTTP / HTTPS (Streamable + SSE)</option>
+                <option value="sse">SSE (Legacy)</option>
                 <option value="stdio">Local stdio command</option>
               </select>
             </div>
           </div>
 
-          <div id="mcpHttpFields">
+          <div id="mcpHttpFields" class="stack">
             <div class="field">
               <label for="mcpUrl">Endpoint URL</label>
               <input id="mcpUrl" type="url" placeholder="https://127.0.0.1:8443/mcp" />
@@ -294,17 +442,20 @@
     <!-- Skills Modal -->
     <div class="modal wide hidden" id="skillsModal" role="dialog" aria-modal="true">
       <div class="modal-head">
-        <h2>Agent Skills (<code>SKILL.md</code>)</h2>
+        <div>
+          <h2>Agent Skills</h2>
+          <p class="modal-sub">Reusable <code>SKILL.md</code> workflows discovered across global &amp; workspace roots.</p>
+        </div>
         <div class="modal-head-actions">
           <button type="button" class="btn small" id="skillsReloadBtn">Reload</button>
-          <button type="button" class="icon-btn" data-close-modal>&times;</button>
+          <button type="button" class="icon-btn subtle" data-close-modal aria-label="Close">&times;</button>
         </div>
       </div>
       <div class="modal-body">
         <div class="skills-list" id="skillsList"></div>
         <hr class="divider" />
         <form id="skillCreateForm" class="inline-form">
-          <input id="newSkillName" type="text" placeholder="new-skill-name (creates ~/.astra/skills/<name>/SKILL.md)" required />
+          <input id="newSkillName" type="text" placeholder="new-skill-name (scaffolds ~/.astra/skills/<name>/SKILL.md)" required />
           <button type="submit" class="btn primary">Create Skill</button>
         </form>
         <div class="form-error hidden" id="skillError"></div>
@@ -314,8 +465,11 @@
     <!-- Git Diff Modal -->
     <div class="modal wide hidden" id="diffModal" role="dialog" aria-modal="true">
       <div class="modal-head">
-        <h2>Workspace Git Diff</h2>
-        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+        <div>
+          <h2>Workspace Git Diff</h2>
+          <p class="modal-sub">Live status and diff summary for the active workspace.</p>
+        </div>
+        <button type="button" class="icon-btn subtle" data-close-modal aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
         <pre class="diff-output" id="diffOutput">Loading…</pre>
