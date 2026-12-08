@@ -3,10 +3,12 @@ import { Box, Text } from 'ink';
 import SelectInput from 'ink-select-input';
 import Spinner from 'ink-spinner';
 import {
+	getGlobalMcpServer,
 	GLOBAL_MCP_CONFIG_FILE,
 	removeGlobalMcpServer,
 	saveGlobalMcpServer,
 	setGlobalMcpServerEnabled,
+	updateGlobalMcpServer,
 } from '../mcp/config.js';
 import type { McpManager, McpServerStatus } from '../mcp/manager.js';
 import { BRAND } from '../theme/brand.js';
@@ -20,7 +22,7 @@ interface McpManagerModalProps {
 	onDone: (notice?: string) => void;
 }
 
-type ModalStep = 'list' | 'server-actions' | 'add-form' | 'reloading';
+type ModalStep = 'list' | 'server-actions' | 'server-logs' | 'add-form' | 'reloading';
 
 const ADD_VALUE = '__add__';
 const RELOAD_VALUE = '__reload__';
@@ -40,16 +42,32 @@ export function McpManagerModal({
 }: McpManagerModalProps) {
 	const [step, setStep] = useState<ModalStep>('list');
 	const [selectedServer, setSelectedServer] = useState<McpServerStatus | null>(null);
+	const [editingOriginalName, setEditingOriginalName] = useState<string | null>(null);
 
-	// Unified single-screen Add Form state
-	const [transport, setTransport] = useState<'http' | 'stdio'>('http');
+	// Unified single-screen Add / Edit Form state
+	const [transport, setTransport] = useState<'http' | 'sse' | 'stdio'>('http');
 	const [serverName, setServerName] = useState('');
 	const [urlInput, setUrlInput] = useState('');
 	const [authInput, setAuthInput] = useState('');
+	const [hasExistingAuth, setHasExistingAuth] = useState(false);
 	const [command, setCommand] = useState('');
 	const [argsInput, setArgsInput] = useState('');
 	const [cwdInput, setCwdInput] = useState('');
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+	const openEditForm = (srv: McpServerStatus) => {
+		setEditingOriginalName(srv.name);
+		setServerName(srv.name);
+		setTransport(srv.config.transport);
+		setUrlInput(srv.config.url ?? '');
+		setAuthInput(srv.config.authHeaderTemplate ?? '');
+		setHasExistingAuth(Boolean(srv.config.hasAuthHeader));
+		setCommand(srv.config.command ?? '');
+		setArgsInput((srv.config.args ?? []).join(' '));
+		setCwdInput(srv.config.cwd ?? '');
+		setErrorMsg(null);
+		setStep('add-form');
+	};
 
 	const runReloadAndFinish = async (summaryMsg: string) => {
 		setStep('reloading');
@@ -67,8 +85,10 @@ export function McpManagerModal({
 			setErrorMsg('Server name is required.');
 			return;
 		}
+		const existing = editingOriginalName ? getGlobalMcpServer(editingOriginalName) : undefined;
+		const preservedEnabled = existing?.enabled ?? true;
 
-		if (transport === 'http') {
+		if (transport === 'http' || transport === 'sse') {
 			const cleanUrl = urlInput.trim();
 			try {
 				const parsed = new URL(cleanUrl);
@@ -82,22 +102,30 @@ export function McpManagerModal({
 			}
 
 			const token = authInput.trim();
-			saveGlobalMcpServer(cleanName, {
-				type: 'http',
+			const headers: Record<string, string> =
+				existing && existing.type !== 'stdio' && existing.headers
+					? { ...existing.headers }
+					: {};
+			if (token !== '') {
+				headers['Authorization'] = token.toLowerCase().startsWith('bearer ')
+					? token
+					: `Bearer ${token}`;
+			}
+			const nextCfg = {
+				type: transport,
 				url: cleanUrl,
-				...(token !== ''
-					? {
-							headers: {
-								Authorization: token.toLowerCase().startsWith('bearer ')
-									? token
-									: `Bearer ${token}`,
-							},
-						}
-					: {}),
-				enabled: true,
-			});
+				...(Object.keys(headers).length > 0 ? { headers } : {}),
+				enabled: preservedEnabled,
+			} as const;
+			if (editingOriginalName) {
+				updateGlobalMcpServer(editingOriginalName, cleanName, nextCfg);
+			} else {
+				saveGlobalMcpServer(cleanName, nextCfg);
+			}
 			setErrorMsg(null);
-			void runReloadAndFinish(`Added HTTP/HTTPS MCP connector "${cleanName}".`);
+			void runReloadAndFinish(
+				`${editingOriginalName ? 'Updated' : 'Added'} ${transport.toUpperCase()} MCP connector "${cleanName}".`,
+			);
 			return;
 		}
 
@@ -112,16 +140,25 @@ export function McpManagerModal({
 			.split(/\s+/)
 			.filter((a) => a !== '');
 		const cleanCwd = cwdInput.trim();
-
-		saveGlobalMcpServer(cleanName, {
-			type: 'stdio',
+		const preservedEnv = existing && existing.type === 'stdio' ? existing.env : undefined;
+		const nextStdio = {
+			type: 'stdio' as const,
 			command: cleanCmd,
 			args,
 			...(cleanCwd !== '' ? { cwd: cleanCwd } : {}),
-			enabled: true,
-		});
+			...(preservedEnv ? { env: preservedEnv } : {}),
+			enabled: preservedEnabled,
+		};
+
+		if (editingOriginalName) {
+			updateGlobalMcpServer(editingOriginalName, cleanName, nextStdio);
+		} else {
+			saveGlobalMcpServer(cleanName, nextStdio);
+		}
 		setErrorMsg(null);
-		void runReloadAndFinish(`Added local stdio MCP server "${cleanName}".`);
+		void runReloadAndFinish(
+			`${editingOriginalName ? 'Updated' : 'Added'} local stdio MCP server "${cleanName}".`,
+		);
 	};
 
 	if (step === 'reloading') {
@@ -143,10 +180,11 @@ export function McpManagerModal({
 				value: transport,
 				options: [
 					{ label: 'HTTP / HTTPS (Streamable + SSE)', value: 'http' },
+					{ label: 'SSE (Legacy)', value: 'sse' },
 					{ label: 'Local stdio command', value: 'stdio' },
 				],
 				onChange: (v) => {
-					setTransport(v as 'http' | 'stdio');
+					setTransport(v as 'http' | 'sse' | 'stdio');
 					setErrorMsg(null);
 				},
 			},
@@ -158,7 +196,7 @@ export function McpManagerModal({
 				placeholder: 'e.g. github, local-docs, filesystem',
 				onChange: setServerName,
 			},
-			...(transport === 'http'
+			...(transport === 'http' || transport === 'sse'
 				? ([
 						{
 							id: 'url',
@@ -173,7 +211,10 @@ export function McpManagerModal({
 							kind: 'text',
 							label: 'Auth Token',
 							value: authInput,
-							placeholder: 'optional (paste Bearer token or ${ENV_VAR})',
+							placeholder:
+								editingOriginalName && hasExistingAuth
+									? 'leave blank to keep existing header, or enter new'
+									: 'optional (paste Bearer token or ${ENV_VAR})',
 							hint: 'Supports ${ENV_VAR} syntax so secrets stay out of ~/.astra/mcp.json',
 							onChange: setAuthInput,
 						},
@@ -208,18 +249,71 @@ export function McpManagerModal({
 
 		return (
 			<FormBox
-				title="Add MCP Server / Connector"
-				subtitle={`Saved to ${GLOBAL_MCP_CONFIG_FILE} and connected immediately`}
+				title={
+					editingOriginalName
+						? `Edit MCP Server: ${editingOriginalName}`
+						: 'Add MCP Server / Connector'
+				}
+				subtitle={`Saved to ${GLOBAL_MCP_CONFIG_FILE} and reconnected immediately`}
 				fields={fields}
-				submitLabel="Save & Connect"
+				submitLabel={editingOriginalName ? 'Save Changes & Reconnect' : 'Save & Connect'}
 				cancelLabel="Back"
 				error={errorMsg}
 				onSubmit={handleFormSubmit}
 				onCancel={() => {
 					setErrorMsg(null);
-					setStep('list');
+					setStep(editingOriginalName ? 'server-actions' : 'list');
 				}}
 			/>
+		);
+	}
+
+	if (step === 'server-logs' && selectedServer) {
+		const logs = selectedServer.logs ?? [];
+		return (
+			<Box
+				flexDirection="column"
+				borderStyle="round"
+				borderColor={BRAND.blue}
+				paddingX={2}
+				paddingY={1}
+				marginTop={1}
+			>
+				<Text bold color={BRAND.blueBright}>
+					Diagnostic Logs: {selectedServer.name} ({selectedServer.transport} · {selectedServer.state})
+				</Text>
+				<Text color="gray" dimColor>
+					Sensitive tokens, Authorization headers, and API keys are automatically redacted.
+				</Text>
+				<Box flexDirection="column" marginTop={1}>
+					{logs.length === 0 ? (
+						<Text color="gray" dimColor>
+							No log entries recorded yet. Try reconnecting to capture startup diagnostics.
+						</Text>
+					) : (
+						logs.slice(-20).map((line, i) => (
+							<Text key={i} color={line.includes('failed') || line.includes('stderr:') ? 'yellow' : 'gray'}>
+								{line}
+							</Text>
+						))
+					)}
+				</Box>
+				<Box marginTop={1}>
+					<SelectInput
+						items={[
+							{ label: '↻ Reconnect & refresh logs', value: 'reload' },
+							{ label: '← Back to server actions', value: 'back' },
+						]}
+						onSelect={(item) => {
+							if (item.value === 'reload') {
+								void runReloadAndFinish(`Reconnected MCP server "${selectedServer.name}".`);
+							} else {
+								setStep('server-actions');
+							}
+						}}
+					/>
+				</Box>
+			</Box>
 		);
 	}
 
@@ -228,6 +322,7 @@ export function McpManagerModal({
 		const items = [
 			...(isGlobal
 				? [
+						{ label: '✎ Edit server settings', value: 'edit' },
 						{
 							label: selectedServer.enabled ? 'Disable server' : 'Enable server',
 							value: 'toggle',
@@ -235,6 +330,10 @@ export function McpManagerModal({
 						{ label: 'Remove server from ~/.astra/mcp.json', value: 'remove' },
 					]
 				: []),
+			{
+				label: `≡ View detailed logs (${selectedServer.logs?.length ?? 0} lines, redacted)`,
+				value: 'logs',
+			},
 			{ label: '↻ Reconnect all servers', value: 'reload' },
 			{ label: '← Back', value: 'back' },
 		];
@@ -274,6 +373,14 @@ export function McpManagerModal({
 						onSelect={(item) => {
 							if (item.value === 'back') {
 								setStep('list');
+								return;
+							}
+							if (item.value === 'edit') {
+								openEditForm(selectedServer);
+								return;
+							}
+							if (item.value === 'logs') {
+								setStep('server-logs');
 								return;
 							}
 							if (item.value === 'toggle') {
@@ -344,6 +451,9 @@ export function McpManagerModal({
 							return;
 						}
 						if (item.value === ADD_VALUE) {
+							setEditingOriginalName(null);
+							setHasExistingAuth(false);
+							setTransport('http');
 							setServerName('');
 							setCommand('');
 							setArgsInput('');

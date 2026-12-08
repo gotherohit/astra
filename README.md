@@ -19,9 +19,9 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - `load_skill` — Loads full `SKILL.md` instructions on demand.
   - `delegate_research` — Runs an isolated read-only research subagent (up to 10 steps) so large codebase investigations don't bloat the main context window.
 - **MCP Servers & Connectors (Local stdio + HTTP/HTTPS)**
-  - Supports **local stdio MCP servers** (`command`, `args`, `env`) and **local/remote HTTP & HTTPS MCP connectors** (modern Streamable HTTP with automatic SSE fallback + Bearer/`${ENV_VAR}` headers).
+  - Supports **local stdio MCP servers** (`command`, `args`, `env`, `cwd`) and **local/remote HTTP & HTTPS MCP connectors** (modern Streamable HTTP with automatic SSE fallback + Bearer/`${ENV_VAR}` headers).
   - Standard `mcpServers` JSON format in `~/.astra/mcp.json` (global) and `<workspace>/.astra/mcp.json` (project-scoped overrides).
-  - Manage, add, enable/disable, or reload connectors interactively with `/mcp` — all MCP tools run through Astra's permission prompt and work across every LLM provider.
+  - Manage, add, **edit/rename**, enable/disable, reload, or inspect **secret-redacted diagnostic logs** (HTTP/SSE fallback trace + live stdio `stderr`) interactively in `/mcp` and Web Studio `Settings → MCP` — all MCP tools run through Astra's permission prompt and work across every LLM provider.
 - **Agent Skills (`SKILL.md`), Multimodal File Attachments (`@file`, Images, PDFs) & Unified Form Dialogs**
   - Discovers `SKILL.md` skills from `~/.astra/skills/`, `~/.agents/skills/`, and `<workspace>/.astra/skills/` (compatible with Claude Code / Agent Skills format).
   - Typing `/` opens a live filterable command & skill dropdown; typing `@` attaches workspace files across **images** (`.png`, `.jpg`, `.webp`, `.gif`), **PDFs** (`.pdf`), and **text/code/data** (`.txt`, `.md`, `.csv`, `.py`, `.ts`, `.json`, `.yaml`, `.sql`, etc.) — including quoted paths with spaces (`@"sales report.csv"`) and one-shot `astra -p "explain @chart.png"`.

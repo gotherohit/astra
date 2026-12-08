@@ -47,9 +47,11 @@ import {
 	VERTEX_LOCATION_PRESETS,
 } from '../config/vertex.js';
 import {
+	getGlobalMcpServer,
 	removeGlobalMcpServer,
 	saveGlobalMcpServer,
 	setGlobalMcpServerEnabled,
+	updateGlobalMcpServer,
 	type McpServerConfig,
 } from '../mcp/config.js';
 import { McpManager } from '../mcp/manager.js';
@@ -1038,11 +1040,17 @@ export async function startAstraWebServer(
 				if (method === 'POST' && pathname === '/api/mcp') {
 					const body = await readJsonBody(req);
 					const name = typeof body['name'] === 'string' ? body['name'].trim() : '';
+					const originalName =
+						typeof body['originalName'] === 'string' ? body['originalName'].trim() : '';
+					const clearAuthHeader = Boolean(body['clearAuthHeader']);
 					const transport = body['transport'];
 					if (name === '') {
 						sendJson(res, 400, { error: 'Server name is required.' });
 						return;
 					}
+
+					const existing = getGlobalMcpServer(originalName || name);
+					const preservedEnabled = existing?.enabled ?? true;
 
 					let cfg: McpServerConfig;
 					if (transport === 'http' || transport === 'sse') {
@@ -1051,17 +1059,23 @@ export async function startAstraWebServer(
 							sendJson(res, 400, { error: 'Endpoint URL must start with http:// or https://.' });
 							return;
 						}
-						const headers: Record<string, string> = {};
+						const headers: Record<string, string> =
+							existing && existing.type !== 'stdio' && existing.headers
+								? { ...existing.headers }
+								: {};
 						const authHeader =
 							typeof body['authHeader'] === 'string' ? body['authHeader'].trim() : '';
-						if (authHeader !== '') {
+						if (clearAuthHeader) {
+							delete headers['Authorization'];
+							delete headers['authorization'];
+						} else if (authHeader !== '') {
 							headers['Authorization'] = authHeader;
 						}
 						cfg = {
 							type: transport,
 							url: urlVal,
 							...(Object.keys(headers).length > 0 ? { headers } : {}),
-							enabled: true,
+							enabled: preservedEnabled,
 						};
 					} else {
 						const command = typeof body['command'] === 'string' ? body['command'].trim() : '';
@@ -1071,15 +1085,23 @@ export async function startAstraWebServer(
 						}
 						const rawArgs = typeof body['args'] === 'string' ? body['args'].trim() : '';
 						const args = rawArgs === '' ? [] : rawArgs.split(/\s+/);
+						const rawCwd = typeof body['cwd'] === 'string' ? body['cwd'].trim() : '';
+						const preservedEnv = existing && existing.type === 'stdio' ? existing.env : undefined;
 						cfg = {
 							type: 'stdio',
 							command,
 							args,
-							enabled: true,
+							...(rawCwd !== '' ? { cwd: rawCwd } : {}),
+							...(preservedEnv ? { env: preservedEnv } : {}),
+							enabled: preservedEnabled,
 						};
 					}
 
-					saveGlobalMcpServer(name, cfg);
+					if (originalName !== '') {
+						updateGlobalMcpServer(originalName, name, cfg);
+					} else {
+						saveGlobalMcpServer(name, cfg);
+					}
 					const statuses = await mcp.connectAll(cwd);
 					emit('state', buildSnapshot());
 					sendJson(res, 200, { ok: true, servers: statuses });

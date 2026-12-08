@@ -152,6 +152,14 @@ export function loadMcpServers(
 	return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export function getGlobalMcpServer(
+	name: string,
+	globalFile: string = GLOBAL_MCP_CONFIG_FILE,
+): McpServerConfig | undefined {
+	const existing = readMcpFile(globalFile);
+	return existing[name];
+}
+
 export function saveGlobalMcpServer(
 	name: string,
 	config: McpServerConfig,
@@ -162,6 +170,35 @@ export function saveGlobalMcpServer(
 	const existing = readMcpFile(globalFile);
 	existing[trimmed] = config;
 	writeMcpFile(globalFile, existing);
+}
+
+/**
+ * Updates an existing global MCP server (supporting in-place edits and renames)
+ * without leaving stale duplicate entries under the previous name.
+ */
+export function updateGlobalMcpServer(
+	previousName: string,
+	nextName: string,
+	config: McpServerConfig,
+	globalFile: string = GLOBAL_MCP_CONFIG_FILE,
+): void {
+	const cleanNext = nextName.trim();
+	if (cleanNext === '') throw new Error('MCP server name cannot be empty.');
+	const existing = readMcpFile(globalFile);
+	if (previousName !== cleanNext && previousName in existing) {
+		delete existing[previousName];
+	}
+	existing[cleanNext] = config;
+	writeMcpFile(globalFile, existing);
+}
+
+/**
+ * Returns true if a header value only references `${ENV_VAR}` placeholders
+ * (safe to pre-populate in edit forms without exposing raw secrets).
+ */
+export function isEnvTemplateHeader(value: string): boolean {
+	const trimmed = value.trim();
+	return /^(?:Bearer\s+|Basic\s+)?\$\{[A-Za-z_][A-Za-z0-9_]*\}$/i.test(trimmed);
 }
 
 export function removeGlobalMcpServer(

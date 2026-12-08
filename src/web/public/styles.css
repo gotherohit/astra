@@ -1094,6 +1094,17 @@ code, pre, kbd { font-family: var(--mono); font-variant-ligatures: none; }
 
 .mcp-list, .skills-list { display: flex; flex-direction: column; gap: 8px; }
 .list-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; }
+.mcp-card { display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.mcp-card.editing { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.14); }
+.mcp-card .list-row { border: 0; border-radius: 0; background: transparent; }
+.mcp-logs-panel { border-top: 1px solid var(--border); background: var(--code-bg); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.mcp-logs-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 500 11px var(--mono); color: var(--dim); }
+.mcp-logs-pre { margin: 0; max-height: 180px; overflow: auto; font: 11.5px/1.55 var(--mono); color: #cbd5e1; white-space: pre-wrap; word-break: break-word; }
+.mcp-tools-bar { font: 500 11.5px var(--mono); color: var(--fg2); display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.mcp-tool-pill { font: 500 10.5px var(--mono); padding: 1px 6px; border-radius: 5px; background: var(--surface); border: 1px solid var(--border); color: var(--blue); }
+.checkbox-inline { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--fg2); cursor: pointer; margin-top: 2px; }
+.checkbox-inline input[type="checkbox"] { width: auto; accent-color: var(--orange-bright); }
+.btn.small.warn-outline { border-color: rgba(251, 191, 36, 0.45); color: var(--amber); }
 .list-row-info { min-width: 0; flex: 1; }
 .list-row-title { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 7px; }
 .list-row-sub { font: 500 11.5px var(--mono); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }

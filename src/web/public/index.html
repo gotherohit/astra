@@ -376,7 +376,7 @@
           </div>
           <div class="mcp-list" id="mcpList"></div>
           <hr class="divider" />
-          <div class="sub-heading">Add Global Connector <code>~/.astra/mcp.json</code></div>
+          <div class="sub-heading" id="mcpFormHeading">Add Global Connector <code>~/.astra/mcp.json</code></div>
           <form id="mcpForm" class="stack">
             <div class="two-col">
               <div class="field">
@@ -401,10 +401,15 @@
               <div class="field">
                 <label for="mcpAuthHeader">Authorization Header (optional, supports <code>${ENV_VAR}</code>)</label>
                 <input id="mcpAuthHeader" type="text" placeholder="Bearer ${MY_MCP_TOKEN}" />
+                <small id="mcpAuthHint" class="hidden">Leave blank to keep the existing saved Authorization header, or enter a new value.</small>
+                <label class="checkbox-inline hidden" id="mcpClearAuthWrap">
+                  <input type="checkbox" id="mcpClearAuth" />
+                  <span>Clear saved Authorization header</span>
+                </label>
               </div>
             </div>
 
-            <div class="hidden" id="mcpStdioFields">
+            <div class="hidden stack" id="mcpStdioFields">
               <div class="two-col">
                 <div class="field">
                   <label for="mcpCommand">Command</label>
@@ -415,11 +420,16 @@
                   <input id="mcpArgs" type="text" placeholder="-y @modelcontextprotocol/server-filesystem ." />
                 </div>
               </div>
+              <div class="field">
+                <label for="mcpCwd">Working Directory (optional)</label>
+                <input id="mcpCwd" type="text" placeholder="Defaults to current workspace" />
+              </div>
             </div>
 
             <div class="form-error hidden" id="mcpError"></div>
             <div class="modal-foot">
-              <button type="submit" class="btn primary">Save &amp; Connect</button>
+              <button type="button" class="btn hidden" id="mcpCancelEditBtn">Cancel Edit</button>
+              <button type="submit" class="btn primary" id="mcpSubmitBtn">Save &amp; Connect</button>
             </div>
           </form>
         </div>

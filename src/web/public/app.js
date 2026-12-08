@@ -16,6 +16,8 @@ const state = {
   popupSel: 0,
   popupMode: null, // 'slash' | 'file' | null
   pendingAttachments: [], // [{ id, name, kind, mediaType, sizeBytes, base64, previewUrl? }]
+  mcpEditingName: null,
+  mcpExpandedLogs: new Set(),
 };
 
 const CUSTOM_MODEL = '__custom__';
@@ -795,6 +797,65 @@ function populateConfigFields(pid) {
   }
 }
 
+function resetMcpForm() {
+  state.mcpEditingName = null;
+  $('mcpForm').reset();
+  $('mcpFormHeading').innerHTML = 'Add Global Connector <code>~/.astra/mcp.json</code>';
+  $('mcpSubmitBtn').textContent = 'Save & Connect';
+  $('mcpCancelEditBtn').classList.add('hidden');
+  $('mcpAuthHint').classList.add('hidden');
+  $('mcpClearAuthWrap').classList.add('hidden');
+  $('mcpClearAuth').checked = false;
+  $('mcpAuthHeader').placeholder = 'Bearer ${MY_MCP_TOKEN}';
+  $('mcpHttpFields').classList.remove('hidden');
+  $('mcpStdioFields').classList.add('hidden');
+  $('mcpError').classList.add('hidden');
+  renderMcpList(state.snapshot?.mcpStatuses || []);
+}
+
+function startEditMcpServer(server) {
+  if (!server || server.scope !== 'global') return;
+  const cfg = server.config || {};
+  state.mcpEditingName = server.name;
+  $('mcpFormHeading').innerHTML = `Edit Connector <code>${esc(server.name)}</code>`;
+  $('mcpSubmitBtn').textContent = 'Save Changes & Reconnect';
+  $('mcpCancelEditBtn').classList.remove('hidden');
+  $('mcpError').classList.add('hidden');
+
+  $('mcpName').value = server.name;
+  const tr = cfg.transport || server.transport || 'http';
+  $('mcpTransport').value = tr;
+  const isStdio = tr === 'stdio';
+  $('mcpHttpFields').classList.toggle('hidden', isStdio);
+  $('mcpStdioFields').classList.toggle('hidden', !isStdio);
+
+  if (isStdio) {
+    $('mcpCommand').value = cfg.command || '';
+    $('mcpArgs').value = Array.isArray(cfg.args) ? cfg.args.join(' ') : '';
+    $('mcpCwd').value = cfg.cwd || '';
+    $('mcpUrl').value = '';
+    $('mcpAuthHeader').value = '';
+    $('mcpAuthHint').classList.add('hidden');
+    $('mcpClearAuthWrap').classList.add('hidden');
+  } else {
+    $('mcpUrl').value = cfg.url || '';
+    $('mcpAuthHeader').value = cfg.authHeaderTemplate || '';
+    $('mcpAuthHeader').placeholder = cfg.hasAuthHeader
+      ? 'Stored (leave blank to keep existing header)'
+      : 'Bearer ${MY_MCP_TOKEN}';
+    $('mcpAuthHint').classList.toggle('hidden', !cfg.hasAuthHeader);
+    $('mcpClearAuthWrap').classList.toggle('hidden', !cfg.hasAuthHeader);
+    $('mcpClearAuth').checked = false;
+    $('mcpCommand').value = '';
+    $('mcpArgs').value = '';
+    $('mcpCwd').value = '';
+  }
+
+  renderMcpList(state.snapshot?.mcpStatuses || []);
+  $('mcpForm').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  $('mcpName').focus();
+}
+
 function renderMcpList(servers) {
   const list = $('mcpList');
   if (!servers || servers.length === 0) {
@@ -805,18 +866,42 @@ function renderMcpList(servers) {
     const sub = s.state === 'error'
       ? `error: ${s.error || 'failed'}`
       : `${s.transport} · ${s.target} · ${s.toolCount} tool${s.toolCount === 1 ? '' : 's'}`;
+    const isEditing = state.mcpEditingName === s.name;
+    const logsOpen = state.mcpExpandedLogs.has(s.name);
+    const logLines = Array.isArray(s.logs) ? s.logs : [];
+    const logsText = logLines.length > 0
+      ? logLines.join('\n')
+      : 'No diagnostic log entries recorded yet. Click "Reload All" to capture connection logs.';
+    const toolsHtml = Array.isArray(s.toolNames) && s.toolNames.length > 0
+      ? `<div class="mcp-tools-bar"><span>Tools:</span>${s.toolNames.map((t) => `<span class="mcp-tool-pill">${esc(t)}</span>`).join('')}</div>`
+      : '';
+
     return (
-      `<div class="list-row">` +
-        `<div class="list-row-info">` +
-          `<div class="list-row-title"><span class="state-dot ${esc(s.state)}"></span>${esc(s.name)} <span class="side-badge">${esc(s.scope)}</span></div>` +
-          `<div class="list-row-sub" title="${esc(sub)}">${esc(sub)}</div>` +
+      `<div class="mcp-card${isEditing ? ' editing' : ''}">` +
+        `<div class="list-row">` +
+          `<div class="list-row-info">` +
+            `<div class="list-row-title"><span class="state-dot ${esc(s.state)}"></span>${esc(s.name)} <span class="side-badge">${esc(s.scope)}</span></div>` +
+            `<div class="list-row-sub" title="${esc(sub)}">${esc(sub)}</div>` +
+          `</div>` +
+          `<div class="list-row-actions">` +
+            `<button type="button" class="btn small${s.state === 'error' && !logsOpen ? ' warn-outline' : ''}" data-mcp-logs="${esc(s.name)}">${logsOpen ? 'Hide Logs' : 'Logs'}</button>` +
+            (s.scope === 'global'
+              ? `<button type="button" class="btn small" data-mcp-edit="${esc(s.name)}">Edit</button>` +
+                `<button type="button" class="btn small" data-mcp-toggle="${esc(s.name)}" data-enabled="${!s.enabled}">${s.enabled ? 'Disable' : 'Enable'}</button>` +
+                `<button type="button" class="btn small danger" data-mcp-del="${esc(s.name)}">Remove</button>`
+              : '<span class="side-badge">project</span>') +
+          `</div>` +
         `</div>` +
-        `<div class="list-row-actions">` +
-          (s.scope === 'global'
-            ? `<button type="button" class="btn small" data-mcp-toggle="${esc(s.name)}" data-enabled="${!s.enabled}">${s.enabled ? 'Disable' : 'Enable'}</button>` +
-              `<button type="button" class="btn small danger" data-mcp-del="${esc(s.name)}">Remove</button>`
-            : '<span class="side-badge">project</span>') +
-        `</div>` +
+        (logsOpen
+          ? `<div class="mcp-logs-panel">` +
+              `<div class="mcp-logs-head">` +
+                `<span>Diagnostic logs (${logLines.length} lines · secrets auto-redacted)</span>` +
+                `<button type="button" class="btn small" data-mcp-copy-logs="${esc(s.name)}">Copy</button>` +
+              `</div>` +
+              toolsHtml +
+              `<pre class="mcp-logs-pre">${esc(logsText)}</pre>` +
+            `</div>`
+          : '') +
       `</div>`
     );
   }).join('');
@@ -1464,26 +1549,31 @@ $('mcpTransport').addEventListener('change', (e) => {
   $('mcpStdioFields').classList.toggle('hidden', !isStdio);
 });
 
+$('mcpCancelEditBtn').addEventListener('click', () => resetMcpForm());
+
 $('mcpForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('mcpError').classList.add('hidden');
+  const wasEditing = state.mcpEditingName;
   try {
     const res = await api('/api/mcp', {
       method: 'POST',
       body: JSON.stringify({
+        originalName: wasEditing || '',
         name: $('mcpName').value.trim(),
         transport: $('mcpTransport').value,
         url: $('mcpUrl').value.trim(),
         authHeader: $('mcpAuthHeader').value.trim(),
+        clearAuthHeader: $('mcpClearAuth').checked,
         command: $('mcpCommand').value.trim(),
         args: $('mcpArgs').value.trim(),
+        cwd: $('mcpCwd').value.trim(),
       }),
     });
-    $('mcpForm').reset();
-    $('mcpHttpFields').classList.remove('hidden');
-    $('mcpStdioFields').classList.add('hidden');
+    if (state.snapshot) state.snapshot.mcpStatuses = res.servers;
+    resetMcpForm();
     renderMcpList(res.servers);
-    showToast('MCP connector saved & connected');
+    showToast(wasEditing ? 'MCP connector updated & reconnected' : 'MCP connector saved & connected');
   } catch (err) {
     $('mcpError').textContent = err.message;
     $('mcpError').classList.remove('hidden');
@@ -1491,6 +1581,34 @@ $('mcpForm').addEventListener('submit', async (e) => {
 });
 
 $('mcpList').addEventListener('click', async (e) => {
+  const logsBtn = e.target.closest('[data-mcp-logs]');
+  if (logsBtn) {
+    const name = logsBtn.dataset.mcpLogs;
+    if (state.mcpExpandedLogs.has(name)) state.mcpExpandedLogs.delete(name);
+    else state.mcpExpandedLogs.add(name);
+    renderMcpList(state.snapshot?.mcpStatuses || []);
+    return;
+  }
+  const copyLogsBtn = e.target.closest('[data-mcp-copy-logs]');
+  if (copyLogsBtn) {
+    const name = copyLogsBtn.dataset.mcpCopyLogs;
+    const srv = (state.snapshot?.mcpStatuses || []).find((s) => s.name === name);
+    const text = (srv?.logs || []).join('\n') || 'No logs';
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`Copied redacted logs for ${name}`);
+    } catch {
+      showToast('Copy failed');
+    }
+    return;
+  }
+  const editBtn = e.target.closest('[data-mcp-edit]');
+  if (editBtn) {
+    const name = editBtn.dataset.mcpEdit;
+    const srv = (state.snapshot?.mcpStatuses || []).find((s) => s.name === name);
+    startEditMcpServer(srv);
+    return;
+  }
   const toggleBtn = e.target.closest('[data-mcp-toggle]');
   if (toggleBtn) {
     const res = await api('/api/mcp/toggle', {
@@ -1500,15 +1618,20 @@ $('mcpList').addEventListener('click', async (e) => {
         enabled: toggleBtn.dataset.enabled === 'true',
       }),
     });
+    if (state.snapshot) state.snapshot.mcpStatuses = res.servers;
     renderMcpList(res.servers);
     return;
   }
   const delBtn = e.target.closest('[data-mcp-del]');
   if (delBtn) {
+    const delName = delBtn.dataset.mcpDel;
     const res = await api('/api/mcp/delete', {
       method: 'POST',
-      body: JSON.stringify({ name: delBtn.dataset.mcpDel }),
+      body: JSON.stringify({ name: delName }),
     });
+    state.mcpExpandedLogs.delete(delName);
+    if (state.mcpEditingName === delName) resetMcpForm();
+    if (state.snapshot) state.snapshot.mcpStatuses = res.servers;
     renderMcpList(res.servers);
     showToast('MCP server removed');
   }

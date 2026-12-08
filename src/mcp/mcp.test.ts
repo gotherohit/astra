@@ -4,12 +4,15 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
 	expandEnvPlaceholders,
+	getGlobalMcpServer,
+	isEnvTemplateHeader,
 	loadMcpServers,
 	removeGlobalMcpServer,
 	saveGlobalMcpServer,
 	setGlobalMcpServerEnabled,
+	updateGlobalMcpServer,
 } from './config.js';
-import { buildQualifiedMcpToolName, McpManager } from './manager.js';
+import { buildQualifiedMcpToolName, McpManager, redactSensitiveLogText } from './manager.js';
 
 describe('MCP config & manager', () => {
 	let tempRoot: string;
@@ -106,5 +109,61 @@ describe('MCP config & manager', () => {
 		expect(disabled?.state).toBe('disabled');
 		expect(offline?.state).toBe('error');
 		expect(offline?.error).toBeDefined();
+		expect(offline?.logs.length).toBeGreaterThanOrEqual(2);
+		expect(offline?.logs.some((l) => l.includes('Streamable HTTP'))).toBe(true);
+	});
+
+	test('supports editing/renaming global servers and redacts secrets in logs & config summaries', async () => {
+		const globalFile = join(tempRoot, 'global-mcp.json');
+		const workspace = join(tempRoot, 'workspace');
+		mkdirSync(workspace, { recursive: true });
+
+		saveGlobalMcpServer(
+			'old-api',
+			{
+				type: 'http',
+				url: 'http://127.0.0.1:1/mcp?api_key=supersecret999',
+				headers: { Authorization: 'Bearer sk-live-secret-token-123456789' },
+				enabled: true,
+			},
+			globalFile,
+		);
+
+		// Rename & update URL while keeping stored auth header
+		updateGlobalMcpServer(
+			'old-api',
+			'new-api',
+			{
+				type: 'http',
+				url: 'http://127.0.0.1:1/v2/mcp?api_key=supersecret999',
+				headers: { Authorization: 'Bearer sk-live-secret-token-123456789' },
+				enabled: true,
+			},
+			globalFile,
+		);
+		expect(getGlobalMcpServer('old-api', globalFile)).toBeUndefined();
+		expect(getGlobalMcpServer('new-api', globalFile)).toBeDefined();
+
+		expect(isEnvTemplateHeader('Bearer ${MY_TOKEN}')).toBe(true);
+		expect(isEnvTemplateHeader('Bearer sk-live-secret-token-123456789')).toBe(false);
+
+		const redacted = redactSensitiveLogText(
+			'Authorization: Bearer sk-live-secret-token-123456789 https://x.test/mcp?token=abc12345&ok=1 ghp_1234567890abcdef1234',
+		);
+		expect(redacted).not.toContain('sk-live-secret-token-123456789');
+		expect(redacted).not.toContain('abc12345');
+		expect(redacted).not.toContain('ghp_1234567890abcdef1234');
+		expect(redacted).toContain('[REDACTED]');
+
+		const manager = new McpManager();
+		const statuses = await manager.connectAll(workspace, globalFile);
+		await manager.closeAll();
+
+		const apiSrv = statuses.find((s) => s.name === 'new-api');
+		expect(apiSrv?.config.hasAuthHeader).toBe(true);
+		expect(apiSrv?.config.authHeaderTemplate).toBeUndefined();
+		expect(apiSrv?.target).not.toContain('supersecret999');
+		expect(apiSrv?.logs.join('\n')).not.toContain('supersecret999');
+		expect(apiSrv?.logs.join('\n')).not.toContain('sk-live-secret-token-123456789');
 	});
 });
