@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
+import { join } from 'node:path';
 import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import type {
 	AgentActivity,
@@ -395,8 +396,8 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 								trimmed,
 								`No skills found yet.\n` +
 									`Create one with \`/skills create <name>\` or add SKILL.md files under:\n` +
-									`- ${GLOBAL_SKILLS_DIR}\\<name>\\SKILL.md\n` +
-									`- ${cwd}\\.astra\\skills\\<name>\\SKILL.md`,
+									`- ${join(GLOBAL_SKILLS_DIR, '<name>', 'SKILL.md')}\n` +
+									`- ${join(cwd, '.astra', 'skills', '<name>', 'SKILL.md')}`,
 							);
 							return;
 						}

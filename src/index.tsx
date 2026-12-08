@@ -4,12 +4,14 @@ import { App } from './App.js';
 import { PACKAGE_META } from './meta.js';
 import { runSelfUninstall, runSelfUpdate } from './updater/index.js';
 import { runHeadless } from './cli/headless.js';
+import { runWebUiCommand } from './web/server.js';
 
 const CLI_HELP = `${PACKAGE_META.name} v${PACKAGE_META.version}
 An agentic terminal UI harness built with React + Ink.
 
 Usage:
   astra                       Launch the interactive terminal harness
+  astra ui [--port <n>]       Launch the local Web Studio UI (127.0.0.1, --no-open supported)
   astra -p "<prompt>"         Run a single one-shot prompt (supports piped stdin)
   astra -p "<prompt>" --yes   One-shot mode with non-destructive tool approval
   astra --resume, -r          Pick and resume a saved session in the current folder
@@ -29,6 +31,23 @@ async function main() {
 
 	if (first === '--help' || first === '-h') {
 		console.log(CLI_HELP);
+		return;
+	}
+
+	if (first === 'ui' || first === 'web') {
+		const noOpen = args.includes('--no-open');
+		let port: number | undefined;
+		const portIdx = args.findIndex((a) => a === '--port' || a === '-p');
+		if (portIdx !== -1 && args[portIdx + 1] !== undefined) {
+			const parsed = Number.parseInt(args[portIdx + 1]!, 10);
+			if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+				console.error(`Error: Invalid port "${args[portIdx + 1]}". Expected 1–65535.`);
+				process.exitCode = 1;
+				return;
+			}
+			port = parsed;
+		}
+		process.exitCode = await runWebUiCommand({ port, open: !noOpen });
 		return;
 	}
 

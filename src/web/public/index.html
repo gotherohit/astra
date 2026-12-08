@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Astra — Agentic Studio by MORE</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1' y1='0' y2='1'%3E%3Cstop offset='0' stop-color='%23f26522'/%3E%3Cstop offset='.5' stop-color='%23f26522'/%3E%3Cstop offset='.5' stop-color='%2338bdf8'/%3E%3Cstop offset='1' stop-color='%2338bdf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Ctext x='16' y='21.5' font-family='monospace' font-weight='800' font-size='15' text-anchor='middle' fill='%230b0d12'%3EA%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand-head">
+        <div class="brand-mark" aria-hidden="true"><span></span><span></span></div>
+        <div class="brand-meta">
+          <div class="brand-title">ASTRA <span class="more-badge">by MORE</span></div>
+          <div class="brand-ver" id="versionLabel">v0.8.0 · Local Studio</div>
+        </div>
+      </div>
+
+      <div class="update-banner hidden" id="updateBanner">
+        <span id="updateBannerText">Update available</span>
+        <code>astra update</code>
+      </div>
+
+      <button type="button" class="btn primary full" id="newSessionBtn">+ New Session</button>
+
+      <div class="side-section">
+        <div class="side-label">Workspace Tools</div>
+        <div class="nav-list">
+          <button type="button" class="nav-item" id="openConfigBtn">
+            <span>Provider &amp; Model</span>
+            <span class="pill" id="navProviderPill">—</span>
+          </button>
+          <button type="button" class="nav-item" id="openMcpBtn">
+            <span>MCP Connectors</span>
+            <span class="pill" id="navMcpPill">0</span>
+          </button>
+          <button type="button" class="nav-item" id="openSkillsBtn">
+            <span>Agent Skills</span>
+            <span class="pill" id="navSkillsPill">0</span>
+          </button>
+          <button type="button" class="nav-item" id="openDiffBtn">
+            <span>Git Diff</span>
+            <span class="pill">git</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="side-section sessions-section">
+        <div class="side-label">
+          <span>Sessions</span>
+          <span class="muted" id="sessionsCount">0</span>
+        </div>
+        <div class="sessions-list" id="sessionsList"></div>
+      </div>
+
+      <div class="side-footer">
+        <button type="button" class="btn ghost small" id="checkUpdateBtn">Check Updates</button>
+        <span class="sec-pill" title="Bound strictly to 127.0.0.1 with HttpOnly session cookie">127.0.0.1</span>
+      </div>
+    </aside>
+
+    <!-- Main workspace -->
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn mobile-only" id="toggleSidebarBtn" aria-label="Toggle sidebar">☰</button>
+          <button type="button" class="model-pill" id="modelPillBtn" title="Click to configure provider &amp; model">
+            <span class="dot"></span>
+            <span id="activeModelLabel">Unconfigured (/config)</span>
+          </button>
+          <span class="vertex-pill hidden" id="vertexPill"></span>
+          <span class="cwd-label" id="cwdLabel" title="Active workspace directory"></span>
+        </div>
+        <div class="topbar-right">
+          <label class="effort-wrap" id="effortWrap" title="Reasoning effort level">
+            <span>Effort</span>
+            <select id="effortSelect">
+              <option value="auto">auto</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+            </select>
+          </label>
+          <button type="button" class="btn small" id="compactBtn" title="Compact older turns into structured working memory">Compact</button>
+          <button type="button" class="btn small" id="undoBtn" disabled title="Revert file changes from the last agent turn">Undo <span class="badge-num hidden" id="undoBadge">0</span></button>
+          <span class="tok-pill" id="tokensLabel" title="Session token usage">0 tok</span>
+        </div>
+      </header>
+
+      <section class="chat-scroll" id="chatScroll">
+        <div class="chat-inner" id="chatInner">
+          <!-- Welcome screen rendered when turns.length === 0 -->
+          <div class="welcome" id="welcomeView">
+            <div class="welcome-mark"><span></span><span></span></div>
+            <h1>ASTRA Studio</h1>
+            <p class="welcome-sub">Agentic coding &amp; research workspace synced with your Astra CLI sessions, MCP connectors, skills, and permissions.</p>
+            <div class="welcome-grid">
+              <button type="button" class="welcome-card" data-action="config">
+                <b>10 LLM Providers + GCP Vertex ADC</b>
+                <span>Switch between OpenAI, Anthropic, Gemini, Vertex AI, DeepSeek, Ollama &amp; custom models.</span>
+              </button>
+              <button type="button" class="welcome-card" data-insert="@">
+                <b>Attach Files with @mentions</b>
+                <span>Type <code>@</code> to fuzzy-search and attach workspace files directly into your prompt.</span>
+              </button>
+              <button type="button" class="welcome-card" data-action="skills">
+                <b>Run SKILL.md Workflows</b>
+                <span>Type <code>/</code> to invoke installed skills or scaffold new reusable workflows.</span>
+              </button>
+              <button type="button" class="welcome-card" data-action="mcp">
+                <b>Local stdio &amp; HTTP/HTTPS MCP</b>
+                <span>Connect local tools or remote MCP servers behind Astra's explicit permission gate.</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="turns-list" id="turnsList"></div>
+
+          <!-- Live streaming turn -->
+          <div class="turn assistant-live hidden" id="liveTurn">
+            <div class="msg-user" id="liveUserPrompt"></div>
+            <div class="msg-assistant">
+              <div class="segments" id="liveSegments"></div>
+              <div class="markdown" id="liveMarkdown"></div>
+              <div class="activity-bar" id="activityBar">
+                <span class="pulse-dot"></span>
+                <span id="activityText">Contacting model…</span>
+                <span class="activity-timer" id="activityTimer">0s</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Permission approval banner -->
+      <div class="perm-overlay hidden" id="permBanner" role="alertdialog" aria-modal="true">
+        <div class="perm-card" id="permCard">
+          <div class="perm-head">
+            <span class="perm-title">Tool Permission Required</span>
+            <span class="perm-risk hidden" id="permRiskBadge">HIGH RISK</span>
+          </div>
+          <div class="perm-tool" id="permToolName"></div>
+          <pre class="perm-summary" id="permSummary"></pre>
+          <div class="perm-actions">
+            <button type="button" class="btn primary" id="permAllowOnceBtn">Allow Once</button>
+            <button type="button" class="btn" id="permAllowSessionBtn">Allow for Session</button>
+            <button type="button" class="btn danger" id="permDenyBtn">Deny</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Composer -->
+      <footer class="composer-wrap">
+        <div class="composer-inner">
+          <div class="popup hidden" id="autocompletePopup" role="listbox"></div>
+          <div class="composer-box">
+            <textarea
+              id="promptInput"
+              rows="1"
+              placeholder="Ask Astra anything…  (/ for skills &amp; commands, @ to attach files, Shift+Enter for newline)"
+              autocomplete="off"
+            ></textarea>
+            <div class="composer-actions">
+              <span class="composer-hint" id="composerHint">Enter to send</span>
+              <button type="button" class="btn danger hidden" id="stopBtn">Stop (Esc)</button>
+              <button type="button" class="btn primary" id="sendBtn">Send &rarr;</button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Modal Backdrop -->
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <!-- Config Modal -->
+    <div class="modal hidden" id="configModal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h2>Configure Provider &amp; Model</h2>
+        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+      </div>
+      <form id="configForm" class="modal-body">
+        <div class="field">
+          <label for="cfgProvider">Provider</label>
+          <select id="cfgProvider"></select>
+        </div>
+        <div class="field">
+          <label for="cfgModel">Model</label>
+          <select id="cfgModel"></select>
+        </div>
+        <div class="field hidden" id="cfgCustomModelWrap">
+          <label for="cfgCustomModel">Custom Model ID</label>
+          <input id="cfgCustomModel" type="text" placeholder="e.g. gemini-4-carbon, claude-sonnet-5-5, llama3.3" />
+          <small id="cfgCustomModelHint">Saved locally to ~/.astra/config.json</small>
+        </div>
+
+        <!-- API Key section -->
+        <div class="field hidden" id="cfgApiKeyWrap">
+          <label for="cfgApiKey">API Key</label>
+          <div class="status-note" id="cfgKeyStatus"></div>
+          <input id="cfgApiKey" type="password" placeholder="Leave blank to keep existing key / env var" autocomplete="off" />
+          <small>Saved with user-only permissions at ~/.astra/astra-cred.json (never sent back to browser).</small>
+        </div>
+
+        <!-- Vertex GCP ADC section -->
+        <div class="hidden" id="cfgVertexWrap">
+          <div class="status-note" id="cfgAdcStatus"></div>
+          <div class="field">
+            <label for="cfgVertexProject">GCP Project ID</label>
+            <input id="cfgVertexProject" type="text" placeholder="my-gcp-project-id" />
+          </div>
+          <div class="field">
+            <label for="cfgVertexLocation">GCP Location</label>
+            <select id="cfgVertexLocation"></select>
+          </div>
+          <div class="field hidden" id="cfgVertexCustomLocWrap">
+            <label for="cfgVertexCustomLoc">Custom Region</label>
+            <input id="cfgVertexCustomLoc" type="text" placeholder="e.g. asia-southeast1, us-west1" />
+          </div>
+        </div>
+
+        <div class="form-error hidden" id="cfgError"></div>
+        <div class="modal-foot">
+          <button type="button" class="btn" data-close-modal>Cancel</button>
+          <button type="submit" class="btn primary">Save Configuration</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- MCP Modal -->
+    <div class="modal wide hidden" id="mcpModal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h2>MCP Servers &amp; Connectors</h2>
+        <div class="modal-head-actions">
+          <button type="button" class="btn small" id="mcpReloadBtn">Reload All</button>
+          <button type="button" class="icon-btn" data-close-modal>&times;</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="mcp-list" id="mcpList"></div>
+        <hr class="divider" />
+        <h3 class="sub-heading">Add Global MCP Connector (<code>~/.astra/mcp.json</code>)</h3>
+        <form id="mcpForm" class="mcp-form">
+          <div class="two-col">
+            <div class="field">
+              <label for="mcpName">Name</label>
+              <input id="mcpName" type="text" placeholder="e.g. github, local-api, filesystem" required />
+            </div>
+            <div class="field">
+              <label for="mcpTransport">Transport</label>
+              <select id="mcpTransport">
+                <option value="http">HTTP / HTTPS (Streamable HTTP + SSE fallback)</option>
+                <option value="sse">SSE (Legacy Server-Sent Events)</option>
+                <option value="stdio">Local stdio command</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="mcpHttpFields">
+            <div class="field">
+              <label for="mcpUrl">Endpoint URL</label>
+              <input id="mcpUrl" type="url" placeholder="https://127.0.0.1:8443/mcp" />
+            </div>
+            <div class="field">
+              <label for="mcpAuthHeader">Authorization Header (optional, supports <code>${ENV_VAR}</code>)</label>
+              <input id="mcpAuthHeader" type="text" placeholder="Bearer ${MY_MCP_TOKEN}" />
+            </div>
+          </div>
+
+          <div class="hidden" id="mcpStdioFields">
+            <div class="two-col">
+              <div class="field">
+                <label for="mcpCommand">Command</label>
+                <input id="mcpCommand" type="text" placeholder="npx" />
+              </div>
+              <div class="field">
+                <label for="mcpArgs">Arguments (space-separated)</label>
+                <input id="mcpArgs" type="text" placeholder="-y @modelcontextprotocol/server-filesystem ." />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-error hidden" id="mcpError"></div>
+          <div class="modal-foot">
+            <button type="submit" class="btn primary">Save &amp; Connect</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Skills Modal -->
+    <div class="modal wide hidden" id="skillsModal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h2>Agent Skills (<code>SKILL.md</code>)</h2>
+        <div class="modal-head-actions">
+          <button type="button" class="btn small" id="skillsReloadBtn">Reload</button>
+          <button type="button" class="icon-btn" data-close-modal>&times;</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="skills-list" id="skillsList"></div>
+        <hr class="divider" />
+        <form id="skillCreateForm" class="inline-form">
+          <input id="newSkillName" type="text" placeholder="new-skill-name (creates ~/.astra/skills/<name>/SKILL.md)" required />
+          <button type="submit" class="btn primary">Create Skill</button>
+        </form>
+        <div class="form-error hidden" id="skillError"></div>
+      </div>
+    </div>
+
+    <!-- Git Diff Modal -->
+    <div class="modal wide hidden" id="diffModal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h2>Workspace Git Diff</h2>
+        <button type="button" class="icon-btn" data-close-modal>&times;</button>
+      </div>
+      <div class="modal-body">
+        <pre class="diff-output" id="diffOutput">Loading…</pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="./app.js" type="module"></script>
+</body>
+</html>

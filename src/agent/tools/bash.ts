@@ -32,6 +32,14 @@ function killProcessTree(pid: number | undefined, fallbackKill: () => void): voi
 		} catch {
 			// Fall back to child.kill()
 		}
+	} else if (pid !== undefined && process.platform !== 'win32') {
+		try {
+			// Negative PID kills the entire POSIX process group spawned with detached: true
+			process.kill(-pid, 'SIGTERM');
+			return;
+		} catch {
+			// Fall back to child.kill()
+		}
 	}
 	fallbackKill();
 }
@@ -63,6 +71,7 @@ export const bashTool: AstraTool<BashInput> = {
 			const child = spawn(command, {
 				cwd: workingDir,
 				shell: true,
+				detached: process.platform !== 'win32',
 				windowsHide: true,
 				stdio: ['ignore', 'pipe', 'pipe'],
 			});
