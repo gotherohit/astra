@@ -32,7 +32,7 @@ export const COMMAND_CATALOG: readonly SlashSuggestion[] = [
 	{
 		command: '/config',
 		usage: '/config',
-		description: 'Configure provider, model, and API key',
+		description: 'Configure provider, model, API key, or GCP Vertex ADC',
 		kind: 'command',
 	},
 	{

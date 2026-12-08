@@ -8,17 +8,34 @@ import {
 } from '../config/registry.js';
 import { getAvailableModels, loadConfig, saveConfig } from '../config/config.js';
 import { createCredentialStore } from '../config/credentials/index.js';
+import {
+	DEFAULT_VERTEX_LOCATION,
+	inspectGoogleAdc,
+	isValidVertexLocation,
+	resolveVertexSettings,
+	VERTEX_LOCATION_PRESETS,
+	type GoogleAdcInfo,
+} from '../config/vertex.js';
 import { BRAND } from '../theme/brand.js';
 import { FormBox, type FormField } from './FormBox.js';
 
 const CUSTOM_MODEL_VALUE = '__custom__';
+const CUSTOM_LOCATION_VALUE = '__custom_location__';
 
 interface ConfigWizardProps {
 	onSaved?: (notice?: string) => void;
 	onCancel?: () => void;
 }
 
-function saveSelection(providerId: string, model: string, saveAsCustom: boolean): void {
+function saveSelection(
+	providerId: string,
+	model: string,
+	saveAsCustom: boolean,
+	options: {
+		authSelected?: 'apiKey' | 'oauth' | 'credentialsFile' | 'adc';
+		extraAuthConfig?: Record<string, unknown>;
+	} = {},
+): void {
 	const config = loadConfig();
 	const existing = config.providers[providerId];
 	const customModels = existing?.customModels ? [...existing.customModels] : [];
@@ -26,11 +43,11 @@ function saveSelection(providerId: string, model: string, saveAsCustom: boolean)
 		customModels.push(model);
 	}
 	config.providers[providerId] = {
-		authSelected: existing?.authSelected ?? 'apiKey',
+		authSelected: options.authSelected ?? existing?.authSelected ?? 'apiKey',
 		credentialStorage: existing?.credentialStorage ?? 'plain',
 		selectedModel: model,
 		...(customModels.length > 0 ? { customModels } : {}),
-		extraAuthConfig: existing?.extraAuthConfig ?? {},
+		extraAuthConfig: options.extraAuthConfig ?? existing?.extraAuthConfig ?? {},
 	};
 	config.activeProvider = providerId;
 	saveConfig(config);
@@ -50,6 +67,10 @@ export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
 	const [keySource, setKeySource] = useState<'env' | 'stored' | 'keep'>('stored');
 	const [apiKeyInput, setApiKeyInput] = useState<string>('');
 	const [hasStoredKey, setHasStoredKey] = useState<boolean>(false);
+	const [vertexProject, setVertexProject] = useState<string>('');
+	const [vertexLocation, setVertexLocation] = useState<string>(DEFAULT_VERTEX_LOCATION);
+	const [customVertexLocation, setCustomVertexLocation] = useState<string>('');
+	const [adcInfo, setAdcInfo] = useState<GoogleAdcInfo>({ detected: false, source: 'none' });
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
 	const initProviderFields = async (reg: Registry, pid: string) => {
@@ -73,6 +94,23 @@ export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
 		} else {
 			setSelectedModel(CUSTOM_MODEL_VALUE);
 			setCustomModel(currentModel === CUSTOM_MODEL_VALUE ? '' : currentModel);
+		}
+
+		if (prov.sdkAdapter === 'google-vertex') {
+			const adc = inspectGoogleAdc();
+			const resolved = resolveVertexSettings(pc?.extraAuthConfig, process.env, adc);
+			setAdcInfo(adc);
+			setVertexProject(resolved.project ?? '');
+			if (
+				(VERTEX_LOCATION_PRESETS as readonly string[]).includes(resolved.location)
+			) {
+				setVertexLocation(resolved.location);
+				setCustomVertexLocation('');
+			} else {
+				setVertexLocation(CUSTOM_LOCATION_VALUE);
+				setCustomVertexLocation(resolved.location);
+			}
+			return;
 		}
 
 		const envPresent = prov.envVar !== '' && Boolean(process.env[prov.envVar]);
@@ -144,6 +182,23 @@ export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
 		{ label: 'Enter & save new API key', value: 'stored' },
 	];
 
+	const isVertex = provider?.sdkAdapter === 'google-vertex';
+	const vertexLocationOptions = [
+		...VERTEX_LOCATION_PRESETS.map((loc) => ({
+			label: loc === 'global' ? 'global (recommended for Gemini 3/4)' : loc,
+			value: loc,
+		})),
+		{ label: '+ Enter custom region…', value: CUSTOM_LOCATION_VALUE },
+	];
+
+	const adcHint = adcInfo.detected
+		? adcInfo.source === 'env-file'
+			? `✓ Google ADC detected via GOOGLE_APPLICATION_CREDENTIALS`
+			: `✓ Google ADC detected via gcloud application-default credentials`
+		: adcInfo.missingEnvPath
+			? `⚠ GOOGLE_APPLICATION_CREDENTIALS file not found: ${adcInfo.missingEnvPath}`
+			: `⚠ Local ADC not found — run: gcloud auth application-default login`;
+
 	const fields: FormField[] = [
 		{
 			id: 'provider',
@@ -175,10 +230,59 @@ export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
 						kind: 'text',
 						label: 'Custom Model',
 						value: customModel,
-						placeholder: 'e.g. gpt-6.2-sol, gemini-4-neon, llama3.3',
-						hint: 'Saved locally to ~/.astra/config.json — works with any provider model ID',
+						placeholder: isVertex
+							? 'e.g. gemini-4-carbon, gemini-2.5-pro, claude-sonnet-5-5'
+							: 'e.g. gpt-6.2-sol, gemini-4-neon, llama3.3',
+						hint: isVertex
+							? 'Supports Vertex Gemini models and Claude-on-Vertex (claude-*) via ADC'
+							: 'Saved locally to ~/.astra/config.json — works with any provider model ID',
 						onChange: setCustomModel,
 					},
+				] satisfies FormField[])
+			: []),
+		...(isVertex
+			? ([
+					{
+						id: 'vertexProject',
+						kind: 'text',
+						label: 'GCP Project',
+						value: vertexProject,
+						placeholder: 'my-gcp-project-id',
+						hint: adcHint,
+						alwaysShowHint: true,
+						onChange: (v) => {
+							setVertexProject(v);
+							setErrorMsg(null);
+						},
+					},
+					{
+						id: 'vertexLocation',
+						kind: 'select',
+						label: 'GCP Location',
+						value: vertexLocation,
+						options: vertexLocationOptions,
+						hint: 'Use "global" for frontier Gemini models or pick a GCP region (e.g. us-central1)',
+						onChange: (v) => {
+							setVertexLocation(v);
+							setErrorMsg(null);
+						},
+					},
+					...(vertexLocation === CUSTOM_LOCATION_VALUE
+						? ([
+								{
+									id: 'customVertexLocation',
+									kind: 'text',
+									label: 'Custom Region',
+									value: customVertexLocation,
+									placeholder: 'e.g. asia-southeast1, us-west1',
+									hint: 'Any valid Google Cloud Vertex AI region identifier',
+									onChange: (v) => {
+										setCustomVertexLocation(v);
+										setErrorMsg(null);
+									},
+								},
+							] satisfies FormField[])
+						: []),
 				] satisfies FormField[])
 			: []),
 		...(provider?.requiresApiKey
@@ -217,6 +321,36 @@ export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
 		const finalModel = (isCustom ? customModel : selectedModel).trim();
 		if (finalModel === '') {
 			setErrorMsg('Please select a model or enter a custom model ID.');
+			return;
+		}
+
+		if (isVertex) {
+			const finalProject = vertexProject.trim();
+			if (finalProject === '') {
+				setErrorMsg('Please enter your GCP Project ID for Google Vertex AI.');
+				return;
+			}
+			const finalLocation = (
+				vertexLocation === CUSTOM_LOCATION_VALUE ? customVertexLocation : vertexLocation
+			).trim();
+			if (!isValidVertexLocation(finalLocation)) {
+				setErrorMsg(
+					'Please enter a valid GCP location (letters, digits, hyphens — e.g. global, us-central1).',
+				);
+				return;
+			}
+
+			saveSelection(providerId, finalModel, isCustom, {
+				authSelected: 'adc',
+				extraAuthConfig: {
+					project: finalProject,
+					location: finalLocation,
+				},
+			});
+			setErrorMsg(null);
+			onSaved?.(
+				`Active model configured: "${providerId}/${finalModel}" (GCP project: ${finalProject}, location: ${finalLocation}, auth: Google ADC).`,
+			);
 			return;
 		}
 

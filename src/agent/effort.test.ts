@@ -29,11 +29,17 @@ describe('reasoning effort mapping', () => {
 		expect(buildProviderOptions('openai', 'auto').providerOptions).toBeUndefined();
 	});
 
-	test('maps Google Gemini thinkingLevel with includeThoughts', () => {
+	test('maps Google Gemini and Google Vertex AI thinkingLevel with includeThoughts', () => {
 		expect(supportsReasoningEffort('google')).toBe(true);
+		expect(supportsReasoningEffort('google-vertex')).toBe(true);
 		expect(buildProviderOptions('google', 'high').providerOptions).toEqual({
 			google: {
 				thinkingConfig: { thinkingLevel: 'high', includeThoughts: true },
+			},
+		});
+		expect(buildProviderOptions('google-vertex', 'medium').providerOptions).toEqual({
+			google: {
+				thinkingConfig: { thinkingLevel: 'medium', includeThoughts: true },
 			},
 		});
 	});

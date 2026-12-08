@@ -5,9 +5,9 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
 ## Features
 
 - **Multi-Provider & Custom Models**
-  - Supports **OpenAI**, **Anthropic**, **Google Gemini**, **DeepSeek**, **xAI (Grok)**, **Mistral AI**, **Groq**, **OpenRouter**, and local **Ollama** (with automatic `/models` discovery).
-  - Curated defaults via a cached registry, plus **local custom model IDs** saved in `~/.astra/config.json` via `/config` or `/model <model-id>` — use any newly released provider model without waiting for an online registry update.
-  - Resolves API keys from environment variables first, with an optional local credential store (`~/.astra/astra-cred.json`, user-only permissions).
+  - Supports **OpenAI**, **Anthropic**, **Google Gemini**, **Google Vertex AI (GCP / ADC)**, **DeepSeek**, **xAI (Grok)**, **Mistral AI**, **Groq**, **OpenRouter**, and local **Ollama** (with automatic `/models` discovery).
+  - Curated defaults via a cached registry, plus **local custom model IDs** saved in `~/.astra/config.json` via `/config` or `/model <model-id>` — use any newly released provider model (including Vertex Gemini and Claude-on-Vertex models) without waiting for an online registry update.
+  - Resolves API keys from environment variables first (with an optional user-only credential store at `~/.astra/astra-cred.json`), or authenticates to **Google Cloud Vertex AI** keyless via **Google Application Default Credentials (ADC)** (`gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS`).
 - **Core Agentic Toolset**
   - `read` — Line-numbered file reader with `offset`/`limit` paging.
   - `glob` — Recursive file discovery (ignores `node_modules`, `.git`, `dist` by default).
@@ -107,7 +107,7 @@ astra --help                # Show CLI help
 
 | Command | Description |
 | --- | --- |
-| `/config` | Interactive provider, model, and API key setup |
+| `/config` | Interactive provider, model, API key, or GCP Vertex ADC setup |
 | `/model [model-id]` | Switch models or add/save any custom model ID immediately |
 | `/effort [level]` | Set reasoning effort (`auto`, `low`, `medium`, `high`) on supported providers |
 | `/mcp [list\|reload]` | Manage local (stdio) & HTTP/HTTPS MCP connectors (alias: `/connectors`) |

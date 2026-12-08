@@ -12,7 +12,7 @@ import bundledJson from './providers.bundled.json' with {type: 'json'};
 // AuthMethod schema in json
 // z.enum restricts string to exactly one of the value
 // same idea a typescript union but checked at runtime
-const AuthMethodSchema = z.enum(['apiKey','oauth', 'credentialsFile']);
+const AuthMethodSchema = z.enum(['apiKey','oauth', 'credentialsFile', 'adc']);
 
 // provider schema in json. Providers is a object containing multiple provider schema value with dynamic string key for new providers
 // .refine method in zod let's us write custom validation logic like involving multiple fields that native field level validation cannot provide
@@ -26,7 +26,7 @@ const ProviderSchema = z.object({
 	authSupported: z.array(AuthMethodSchema),
 	// z.record(k, v) = an object with any number of keys of type k, each value is type v. z.unknown() = any value
 	authConfig: z.record(z.string(), z.unknown()),
-	sdkAdapter: z.enum(['openai', 'anthropic', 'google', 'openai-compatible']),
+	sdkAdapter: z.enum(['openai', 'anthropic', 'google', 'google-vertex', 'openai-compatible']),
 	baseUrl: z.string().url().optional(),
 	models: z.array(z.string()),
 	envVar: z.string(),

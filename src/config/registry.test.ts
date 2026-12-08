@@ -28,6 +28,7 @@ describe("loadRegistry", () => {
 			'anthropic',
 			'openai',
 			'google',
+			'vertex',
 			'deepseek',
 			'xai',
 			'mistral',
@@ -38,6 +39,8 @@ describe("loadRegistry", () => {
 			expect(Object.keys(registry.providers)).toContain(id);
 		}
 		expect(registry.providers['google']?.sdkAdapter).toBe('google');
+		expect(registry.providers['vertex']?.sdkAdapter).toBe('google-vertex');
+		expect(registry.providers['vertex']?.requiresApiKey).toBe(false);
 		expect(registry.providers['deepseek']?.baseUrl).toBe('https://api.deepseek.com/v1');
 	});
 

@@ -54,6 +54,15 @@ describe('formatAgentError', () => {
 		expect(formatted).toContain('/config');
 	});
 
+	test('formats Google ADC credential failure with gcloud login guidance', () => {
+		const err = new Error(
+			'Could not load the default credentials. Browse to https://cloud.google.com/docs/authentication/getting-started for more information.',
+		);
+		const formatted = formatAgentError(err);
+		expect(formatted).toContain('Google ADC authentication failed');
+		expect(formatted).toContain('gcloud auth application-default login');
+	});
+
 	test('isUnsupportedProviderOptionError matches 400 reasoning/thinking rejections only', () => {
 		expect(
 			isUnsupportedProviderOptionError({

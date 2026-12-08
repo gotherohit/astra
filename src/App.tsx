@@ -293,7 +293,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 								trimmed,
 								`Current reasoning effort: ${effort} (${statusNote}).\n` +
 									`Usage: /effort auto | low | medium | high\n` +
-									`Supported natively on: Anthropic, OpenAI, Google Gemini.`,
+									`Supported natively on: Anthropic, OpenAI, Google Gemini, Google Vertex AI.`,
 							);
 							return;
 						}
@@ -486,6 +486,11 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 							[
 								'Astra Workspace Status:',
 								`- Model: ${modelSummary.providerId && modelSummary.modelId ? `${modelSummary.providerId}/${modelSummary.modelId}` : 'unconfigured (run /config)'}`,
+								...(modelSummary.vertexProject || modelSummary.vertexLocation
+									? [
+											`- Vertex GCP: project=${modelSummary.vertexProject ?? '(unset)'}, location=${modelSummary.vertexLocation ?? 'global'} (Google ADC)`,
+										]
+									: []),
 								`- Reasoning effort: ${modelSummary.supportsEffort ? effort : 'n/a (uses model default)'}`,
 								`- Workspace: ${cwd}`,
 								`- Session: ${sessionId.slice(0, 8)} (${sessionUsage.turns} turns, ${sessionUsage.totalTokens.toLocaleString()} tokens)`,

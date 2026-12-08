@@ -94,13 +94,13 @@ export function formatAgentError(err: unknown): string {
 	const errCode = e.data?.error?.code ?? e.data?.error?.type ?? '';
 
 	if (status === 401) {
-		return `Authentication failed (401): ${detail}\nRun /config to update your API key.`;
+		return `Authentication failed (401): ${detail}\nRun /config to update your API key (or re-run "gcloud auth application-default login" for Vertex AI).`;
 	}
 	if (status === 403) {
 		return `Access denied (403): ${detail}`;
 	}
 	if (status === 404) {
-		return `Model or endpoint not found (404): ${detail}\nRun /model or /config to switch models.`;
+		return `Model or endpoint not found (404): ${detail}\nRun /model or /config to switch models (or check GCP region/project for Vertex AI).`;
 	}
 	if (status === 429) {
 		const isQuota =
@@ -115,6 +115,21 @@ export function formatAgentError(err: unknown): string {
 	}
 	if (typeof status === 'number') {
 		return `Provider API error (${status}): ${detail}`;
+	}
+
+	const lowerDetail = detail.toLowerCase();
+	if (
+		lowerDetail.includes('could not load the default credentials') ||
+		lowerDetail.includes('application default credentials') ||
+		lowerDetail.includes('invalid_grant') ||
+		lowerDetail.includes('invalid_rapt') ||
+		lowerDetail.includes('reauth') ||
+		lowerDetail.includes('unable to detect a project id')
+	) {
+		return (
+			`Google ADC authentication failed: ${detail}\n` +
+			`Run "gcloud auth application-default login" (or set GOOGLE_APPLICATION_CREDENTIALS), and check your GCP project in /config.`
+		);
 	}
 
 	const netCode = extractNetworkCode(e);

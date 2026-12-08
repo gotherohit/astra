@@ -16,6 +16,7 @@ export type FormField =
 			options: FormSelectOption[];
 			value: string;
 			hint?: string;
+			alwaysShowHint?: boolean;
 			onChange: (value: string) => void;
 	  }
 	| {
@@ -26,6 +27,7 @@ export type FormField =
 			placeholder?: string;
 			mask?: string;
 			hint?: string;
+			alwaysShowHint?: boolean;
 			onChange: (value: string) => void;
 	  };
 
@@ -222,7 +224,7 @@ export function FormBox({
 									</Text>
 								)}
 							</Box>
-							{field.hint && isFocused && (
+							{field.hint && (isFocused || field.alwaysShowHint) && (
 								<Box paddingLeft={labelWidth + 3}>
 									<Text color="gray" dimColor>
 										{field.hint}

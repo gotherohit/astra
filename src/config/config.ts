@@ -6,7 +6,7 @@ import { join, dirname } from 'node:path';
 //-----schema-----------------------------
 
 // which auth method user picked
-const AuthMethodSchema = z.enum(['apiKey', 'oauth', 'credentialsFile']);
+const AuthMethodSchema = z.enum(['apiKey', 'oauth', 'credentialsFile', 'adc']);
 
 const CredentialStorageSchema = z.enum(['plain', 'keychain', 'encrypted']);
 

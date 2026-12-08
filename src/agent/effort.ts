@@ -12,7 +12,12 @@ export interface EffortMapping {
 }
 
 export function supportsReasoningEffort(sdkAdapter: SdkAdapter): boolean {
-	return sdkAdapter === 'anthropic' || sdkAdapter === 'openai' || sdkAdapter === 'google';
+	return (
+		sdkAdapter === 'anthropic' ||
+		sdkAdapter === 'openai' ||
+		sdkAdapter === 'google' ||
+		sdkAdapter === 'google-vertex'
+	);
 }
 
 /**
@@ -67,6 +72,8 @@ export function buildProviderOptions(
 			};
 
 		case 'google':
+		case 'google-vertex': {
+			const label = sdkAdapter === 'google-vertex' ? 'Google Vertex AI' : 'Google Gemini';
 			if (effort === 'auto') {
 				return {
 					supported: true,
@@ -75,7 +82,7 @@ export function buildProviderOptions(
 							thinkingConfig: { includeThoughts: true },
 						},
 					},
-					note: 'Google Gemini default thinking level with thought summaries.',
+					note: `${label} default thinking level with thought summaries.`,
 				};
 			}
 			return {
@@ -88,8 +95,9 @@ export function buildProviderOptions(
 						},
 					},
 				},
-				note: `Google Gemini thinkingLevel="${effort}" with thought summaries.`,
+				note: `${label} thinkingLevel="${effort}" with thought summaries.`,
 			};
+		}
 
 		case 'openai-compatible':
 			return {
