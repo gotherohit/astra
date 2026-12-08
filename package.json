@@ -2,13 +2,15 @@
 	"name": "@gotherohit/astra",
 	"version": "0.6.0",
 	"description": "An agentic terminal UI harness built with React + Ink",
+	"license": "MIT",
 	"type": "module",
 	"bin": {
 		"astra": "dist/index.js"
 	},
 	"files": [
 		"dist",
-		"README.md"
+		"README.md",
+		"LICENSE"
 	],
 	"engines": {
 		"node": ">=22.0.0"
