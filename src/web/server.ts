@@ -48,6 +48,8 @@ import {
 } from '../config/vertex.js';
 import {
 	getGlobalMcpServer,
+	normalizeAuthorizationHeader,
+	parseMcpArgsString,
 	removeGlobalMcpServer,
 	saveGlobalMcpServer,
 	setGlobalMcpServerEnabled,
@@ -1095,7 +1097,7 @@ export async function startAstraWebServer(
 							delete headers['Authorization'];
 							delete headers['authorization'];
 						} else if (authHeader !== '') {
-							headers['Authorization'] = authHeader;
+							headers['Authorization'] = normalizeAuthorizationHeader(authHeader);
 						}
 						cfg = {
 							type: transport,
@@ -1110,7 +1112,7 @@ export async function startAstraWebServer(
 							return;
 						}
 						const rawArgs = typeof body['args'] === 'string' ? body['args'].trim() : '';
-						const args = rawArgs === '' ? [] : rawArgs.split(/\s+/);
+						const args = rawArgs === '' ? [] : parseMcpArgsString(rawArgs);
 						const rawCwd = typeof body['cwd'] === 'string' ? body['cwd'].trim() : '';
 						const preservedEnv = existing && existing.type === 'stdio' ? existing.env : undefined;
 						cfg = {

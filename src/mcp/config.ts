@@ -201,6 +201,34 @@ export function isEnvTemplateHeader(value: string): boolean {
 	return /^(?:Bearer\s+|Basic\s+)?\$\{[A-Za-z_][A-Za-z0-9_]*\}$/i.test(trimmed);
 }
 
+/**
+ * Splits a shell-style MCP stdio arguments string while preserving quoted paths
+ * containing spaces (e.g. `-y server "C:\My Projects\demo"` -> `['-y', 'server', 'C:\\My Projects\\demo']`).
+ */
+export function parseMcpArgsString(raw: string): string[] {
+	const args: string[] = [];
+	const regex = /"([^"]*)"|'([^']*)'|(\S+)/g;
+	let match: RegExpExecArray | null;
+	while ((match = regex.exec(raw)) !== null) {
+		const val = match[1] ?? match[2] ?? match[3] ?? '';
+		if (val !== '') args.push(val);
+	}
+	return args;
+}
+
+/**
+ * Normalizes an Authorization header input so pasting a raw token or `${ENV_VAR}`
+ * gets `Bearer ` prepended consistently across CLI and Web Studio UI.
+ */
+export function normalizeAuthorizationHeader(raw: string): string {
+	const trimmed = raw.trim();
+	if (trimmed === '') return '';
+	if (/^(?:Bearer|Basic|Token|ApiKey)\s+/i.test(trimmed)) {
+		return trimmed;
+	}
+	return `Bearer ${trimmed}`;
+}
+
 export function removeGlobalMcpServer(
 	name: string,
 	globalFile: string = GLOBAL_MCP_CONFIG_FILE,

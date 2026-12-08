@@ -5,6 +5,8 @@ import Spinner from 'ink-spinner';
 import {
 	getGlobalMcpServer,
 	GLOBAL_MCP_CONFIG_FILE,
+	normalizeAuthorizationHeader,
+	parseMcpArgsString,
 	removeGlobalMcpServer,
 	saveGlobalMcpServer,
 	setGlobalMcpServerEnabled,
@@ -107,9 +109,7 @@ export function McpManagerModal({
 					? { ...existing.headers }
 					: {};
 			if (token !== '') {
-				headers['Authorization'] = token.toLowerCase().startsWith('bearer ')
-					? token
-					: `Bearer ${token}`;
+				headers['Authorization'] = normalizeAuthorizationHeader(token);
 			}
 			const nextCfg = {
 				type: transport,
@@ -135,10 +135,7 @@ export function McpManagerModal({
 			setErrorMsg('Command is required (e.g. npx, node, uvx, python).');
 			return;
 		}
-		const args = argsInput
-			.trim()
-			.split(/\s+/)
-			.filter((a) => a !== '');
+		const args = parseMcpArgsString(argsInput.trim());
 		const cleanCwd = cwdInput.trim();
 		const preservedEnv = existing && existing.type === 'stdio' ? existing.env : undefined;
 		const nextStdio = {

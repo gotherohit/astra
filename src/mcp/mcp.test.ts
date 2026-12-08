@@ -7,6 +7,8 @@ import {
 	getGlobalMcpServer,
 	isEnvTemplateHeader,
 	loadMcpServers,
+	normalizeAuthorizationHeader,
+	parseMcpArgsString,
 	removeGlobalMcpServer,
 	saveGlobalMcpServer,
 	setGlobalMcpServerEnabled,
@@ -146,6 +148,16 @@ describe('MCP config & manager', () => {
 
 		expect(isEnvTemplateHeader('Bearer ${MY_TOKEN}')).toBe(true);
 		expect(isEnvTemplateHeader('Bearer sk-live-secret-token-123456789')).toBe(false);
+		expect(normalizeAuthorizationHeader('my-raw-token')).toBe('Bearer my-raw-token');
+		expect(normalizeAuthorizationHeader('Bearer my-raw-token')).toBe('Bearer my-raw-token');
+		expect(normalizeAuthorizationHeader('Basic abc123')).toBe('Basic abc123');
+		expect(parseMcpArgsString('-y server "C:\\My Folder\\demo" --port 8080')).toEqual([
+			'-y',
+			'server',
+			'C:\\My Folder\\demo',
+			'--port',
+			'8080',
+		]);
 
 		const redacted = redactSensitiveLogText(
 			'Authorization: Bearer sk-live-secret-token-123456789 https://x.test/mcp?token=abc12345&ok=1 ghp_1234567890abcdef1234',
