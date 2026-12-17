@@ -57,7 +57,7 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - Automatic loading of workspace instructions (`ASTRA.md`, `CLAUDE.md`, or `GEMINI.md`).
 - **Built-in Local Web Studio UI (`astra ui`)**
   - Launch a full Dark/Light studio UI in your browser on Windows, macOS, or Linux via `astra ui` (no separate installer or signing required).
-  - Calm Sessions-focused sidebar with unified tabbed **Settings** (**Models** · **MCP** · **Skills** · **General**), a single `+` composer menu (`Upload file or image`, `@file`, `/skill`), drag-and-drop & `Ctrl+V` screenshot paste with live preview chips, studio-grade formatted responses (syntax-highlighted code blocks, GFM tables, callouts, checklists) with a **single collapsible `Worked through N steps` box** once done, topbar syntax-colored **Git Diff** + **Undo**, and **per-turn `Restore before this turn`** file rollback.
+  - Calm Sessions-focused sidebar with unified tabbed **Settings** (**Models** · **MCP** · **Skills** · **Memory** · **Voice** · **General**), a compact fixed-width topbar (**Effort** · **Plan** · **Diff** · **`⋯` Session Actions** [Undo, Compact, Export, Project Memory] · **Live Token & `$` Cost chip**), a single `+` composer menu (`Upload file or image`, `@file`, `/skill`), drag-and-drop & `Ctrl+V` screenshot paste with live preview chips, studio-grade formatted responses (syntax-highlighted code blocks, GFM tables, callouts, checklists) with a **single collapsible `Worked through N steps` box** once done, topbar syntax-colored **Git Diff**, and **per-turn `Restore before this turn`** file rollback.
   - Shares the exact same `AstraAgent`, `~/.astra/` sessions, providers (incl. GCP Vertex ADC), MCP connectors, skills, checkpoints, and `/compact` as the CLI — and updates in lockstep via `astra update`.
   - Secured strictly on `127.0.0.1` with a per-launch 256-bit auth token (`HttpOnly; SameSite=Strict` cookie) plus Host/Origin checks.
 - **Built-in Update Check, Self-Update & Self-Uninstall**
@@ -155,6 +155,11 @@ astra --help                # Show CLI help
 | `/mcp [list\|reload]` | Manage local (stdio) & HTTP/HTTPS MCP connectors (alias: `/connectors`) |
 | `/skills [create <name>\|reload]` | List, create, or reload `SKILL.md` agent skills |
 | `/<skill-name> [prompt]` | Run any installed skill directly |
+| `/<custom-command> [args]` | Run any custom `.astra/commands/<name>.md` prompt template (`$ARGUMENTS`, `$1`) |
+| `/plan [on\|off\|approve]` | Toggle read-only Plan Mode so Astra plans before any mutating tool can run |
+| `/memory [list\|add\|forget\|clear]` | Manage persistent per-workspace memories (`~/.astra/memory/`) |
+| `/voice` | Toggle interactive CLI / Web Studio Voice Mode |
+| `/export` | Export the current session transcript (with tool traces & cost) to Markdown |
 | `/resume` | Pick and resume any saved session in the current folder (alias: `/sessions`) |
 | `/new` | Start a fresh session while keeping prior sessions saved |
 | `/compact [focus]` | Compact older turns into structured working memory (keeps recent turns) |
@@ -162,7 +167,7 @@ astra --help                # Show CLI help
 | `/diff` | Show git status and uncommitted diff summary |
 | `/steps` | Expand full intermediate tool steps from the last turn (alias: `/trace`) |
 | `/status` | Show workspace dashboard (model, effort, MCP, skills, checkpoints, usage) |
-| `/usage` | Show session token usage and turn count |
+| `/usage` | Show session token usage, estimated USD cost, and turn count |
 | `/permissions [reset]` | View or clear session-approved tools |
 | `/update` | Check npm for a newer version of Astra |
 | `/clear` | Clear screen and start a fresh session |
@@ -177,21 +182,33 @@ astra --help                # Show CLI help
 
 ```text
 src/
-├── index.tsx                  # CLI entrypoint (shebang, --version, --help, update, Ink boot)
+├── index.tsx                  # CLI entrypoint (lazy subcommand boot: TUI, ui, voice, -p, update, uninstall)
 ├── meta.ts                    # Dynamic package name/version loader
 ├── App.tsx                    # Root TUI state & command orchestration
 ├── agent/
-│   ├── AstraAgent.ts          # Multi-step streaming loop, parallel tool batching, cancellation
-│   ├── context.ts             # Token budgeting, tool output truncation, /compact summarization
+│   ├── AstraAgent.ts          # Multi-step streaming loop, Plan Mode gate, parallel batching, instant abort
+│   ├── context.ts             # Token budgeting, multi-turn tool memory, truncation, /compact summarization
+│   ├── cost.ts                # Per-model USD cost estimator & formatter
+│   ├── effort.ts              # Provider-aware reasoning effort options
 │   ├── model.ts               # Provider SDK adapter resolution
 │   ├── permissions.ts         # Permission policy & high-risk command/path guards
-│   ├── systemPrompt.ts        # Environment + project instruction prompt builder
+│   ├── systemPrompt.ts        # Environment, ASTRA.md/CLAUDE.md, Plan Mode & Project Memory prompt builder
+│   ├── browser/               # Persistent Playwright Chromium session & element-ref snapshots
+│   ├── computer/              # Cross-platform desktop computer use driver
 │   ├── types.ts               # Shared pure-TS types
-│   └── tools/                 # read, glob, grep, write, edit, bash, web_fetch
-├── commands/                  # Slash command parser & help text
-├── components/                # Ink UI components (ResponseView, PermissionPrompt, ConfigWizard, etc.)
-├── config/                    # ~/.astra/config.json, provider registry, credential stores
-└── updater/                   # Cached npm update checker & `astra update` self-updater
+│   └── tools/                 # read, glob, grep, write, edit, bash, web_search, web_fetch, browser, computer, project_memory, delegate_research, delegate_task, load_skill
+├── cli/                       # Headless one-shot (`astra -p`) runner
+├── commands/                  # Built-in slash command parser & custom .astra/commands/*.md loader
+├── components/                # Ink UI components (ResponseView, PermissionPrompt, ConfigWizard, VoiceModePanel, etc.)
+├── config/                    # ~/.astra/config.json, provider registry, GCP Vertex ADC, credential stores
+├── hooks/                     # Post-edit / post-write glob hook runner (.astra/hooks.json)
+├── mcp/                       # Local stdio & HTTP/HTTPS MCP connector manager
+├── memory/                    # Persistent per-workspace project memory (~/.astra/memory/)
+├── skills/                    # SKILL.md discovery & scaffolding
+├── storage/                   # Per-folder sessions, prompt history & Markdown session export
+├── voice/                     # Pluggable STT (Groq/OpenAI/Gemini/Browser), hallucination filter & TTS
+├── web/                       # Local Web Studio HTTP/SSE server & SPA assets (public/)
+└── updater/                   # Cached npm update checker, `astra update` & `astra uninstall`
 ```
 
 ## Development & Releases
