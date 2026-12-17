@@ -12,6 +12,7 @@ An agentic terminal UI harness built with React + Ink.
 Usage:
   astra                       Launch the interactive terminal harness
   astra ui [--port <n>]       Launch the local Web Studio UI (127.0.0.1, --no-open supported)
+  astra voice                 Launch the terminal harness directly in Voice Mode
   astra -p "<prompt>"         Run a single one-shot prompt (supports piped stdin)
   astra -p "<prompt>" --yes   One-shot mode with non-destructive tool approval
   astra --resume, -r          Pick and resume a saved session in the current folder
@@ -79,6 +80,12 @@ async function main() {
 			return;
 		}
 		process.exitCode = await runHeadless({ prompt, allowAllTools });
+		return;
+	}
+
+	if (first === 'voice') {
+		const { waitUntilExit } = render(<App openVoiceModeOnStart />);
+		await waitUntilExit();
 		return;
 	}
 

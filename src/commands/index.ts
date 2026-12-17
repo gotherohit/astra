@@ -14,6 +14,7 @@ export type SlashCommand =
 	| { kind: 'undo' }
 	| { kind: 'diff' }
 	| { kind: 'steps' }
+	| { kind: 'voice' }
 	| { kind: 'status' }
 	| { kind: 'usage' }
 	| { kind: 'permissions'; reset: boolean }
@@ -94,6 +95,12 @@ export const COMMAND_CATALOG: readonly SlashSuggestion[] = [
 		command: '/steps',
 		usage: '/steps',
 		description: 'Expand full intermediate tool steps from the last turn',
+		kind: 'command',
+	},
+	{
+		command: '/voice',
+		usage: '/voice',
+		description: 'Enter interactive push-to-talk Voice Mode (STT + spoken replies)',
 		kind: 'command',
 	},
 	{
@@ -232,6 +239,8 @@ export function parseSlashCommand(input: string): SlashCommand | null {
 		case '/steps':
 		case '/trace':
 			return { kind: 'steps' };
+		case '/voice':
+			return { kind: 'voice' };
 		case '/status':
 			return { kind: 'status' };
 		case '/usage':

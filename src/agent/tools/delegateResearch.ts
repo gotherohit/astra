@@ -116,7 +116,8 @@ export const delegateResearchTool: AstraTool<DelegateInput> = {
 							) {
 								out = `Error: Subagent cannot read outside workspace (${ctx.cwd}).`;
 							} else {
-								out = await def.run(parsed.data, { cwd: ctx.cwd, signal: ctx.signal });
+								const runRes = await def.run(parsed.data, { cwd: ctx.cwd, signal: ctx.signal });
+								out = typeof runRes === 'string' ? runRes : runRes.text;
 							}
 						}
 					}

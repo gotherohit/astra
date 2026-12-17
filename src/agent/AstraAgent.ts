@@ -10,8 +10,9 @@ import { buildSystemPrompt } from './systemPrompt.js';
 import {
 	buildModelTools,
 	describeToolCall,
-	dispatch,
+	dispatchRich,
 	getTool,
+	type RichToolOutput,
 	type ToolContext,
 } from './tools/index.js';
 import { PermissionManager, type PermissionPromptHandler } from './permissions.js';
@@ -299,6 +300,7 @@ export class AstraAgent {
 
 				messages.push(...step.responseMessages);
 				messages.push({ role: 'tool', content: toolResults });
+				pruneOlderToolImages(messages, 2);
 			}
 
 			return {
@@ -387,25 +389,21 @@ export class AstraAgent {
 				}
 
 				const outputs = await Promise.all(
-					batch.map((call) => dispatch(call.toolName, call.input, ctx)),
+					batch.map((call) => dispatchRich(call.toolName, call.input, ctx)),
 				);
 
 				for (let j = 0; j < batch.length; j++) {
 					const call = batch[j]!;
-					const rawOutput = outputs[j] ?? '';
-					const modelOutput = truncateForModel(rawOutput);
+					const rich = outputs[j] ?? { text: '' };
+					const modelOutput = truncateForModel(rich.text);
 					emit({
 						type: 'tool-result',
 						toolName: call.toolName,
-						output: formatPreview(rawOutput),
-						isError: rawOutput.startsWith('Error:'),
+						output: formatPreview(rich.text),
+						isError: rich.text.startsWith('Error:'),
+						...(rich.images && rich.images.length > 0 ? { images: rich.images } : {}),
 					});
-					results.push({
-						type: 'tool-result',
-						toolCallId: call.toolCallId,
-						toolName: call.toolName,
-						output: { type: 'text', value: modelOutput },
-					});
+					results.push(buildToolResultPart(call.toolCallId, call.toolName, modelOutput, rich.images));
 				}
 				continue;
 			}
@@ -424,7 +422,7 @@ export class AstraAgent {
 			});
 			onActivity?.({ phase: 'running-tool', toolName: call.toolName, summary });
 
-			let rawOutput: string;
+			let rich: RichToolOutput;
 			if (def !== undefined) {
 				const auth = await this.permissions.authorize(
 					{
@@ -438,9 +436,9 @@ export class AstraAgent {
 					promptHandler,
 				);
 				if (!auth.allowed) {
-					rawOutput = `Error: ${auth.reason ?? 'Permission denied.'}`;
+					rich = { text: `Error: ${auth.reason ?? 'Permission denied.'}` };
 				} else {
-					rawOutput = await dispatch(call.toolName, call.input, ctx);
+					rich = await dispatchRich(call.toolName, call.input, ctx);
 				}
 			} else if (mcp?.hasTool(call.toolName)) {
 				const auth = await this.permissions.authorize(
@@ -455,30 +453,88 @@ export class AstraAgent {
 					promptHandler,
 				);
 				if (!auth.allowed) {
-					rawOutput = `Error: ${auth.reason ?? 'Permission denied.'}`;
+					rich = { text: `Error: ${auth.reason ?? 'Permission denied.'}` };
 				} else {
-					rawOutput = await mcp.callTool(call.toolName, call.input, ctx.signal);
+					rich = { text: await mcp.callTool(call.toolName, call.input, ctx.signal) };
 				}
 			} else {
-				rawOutput = await dispatch(call.toolName, call.input, ctx);
+				rich = await dispatchRich(call.toolName, call.input, ctx);
 			}
 
-			const modelOutput = truncateForModel(rawOutput);
+			const modelOutput = truncateForModel(rich.text);
 			emit({
 				type: 'tool-result',
 				toolName: call.toolName,
-				output: formatPreview(rawOutput),
-				isError: rawOutput.startsWith('Error:'),
+				output: formatPreview(rich.text),
+				isError: rich.text.startsWith('Error:'),
+				...(rich.images && rich.images.length > 0 ? { images: rich.images } : {}),
 			});
-			results.push({
-				type: 'tool-result',
-				toolCallId: call.toolCallId,
-				toolName: call.toolName,
-				output: { type: 'text', value: modelOutput },
-			});
+			results.push(buildToolResultPart(call.toolCallId, call.toolName, modelOutput, rich.images));
 		}
 
 		return results;
+	}
+}
+
+function buildToolResultPart(
+	toolCallId: string,
+	toolName: string,
+	modelOutput: string,
+	images?: RichToolOutput['images'],
+): ToolResultPart {
+	if (images && images.length > 0) {
+		return {
+			type: 'tool-result',
+			toolCallId,
+			toolName,
+			output: {
+				type: 'content',
+				value: [
+					{ type: 'text', text: modelOutput },
+					...images.map((img) => ({
+						type: 'file' as const,
+						data: { type: 'data' as const, data: img.base64 },
+						mediaType: img.mediaType,
+					})),
+				],
+			},
+		};
+	}
+	return {
+		type: 'tool-result',
+		toolCallId,
+		toolName,
+		output: { type: 'text', value: modelOutput },
+	};
+}
+
+/**
+ * Keeps only the most recent `keepRecent` multimodal tool-result images in the
+ * active agent loop so repeated browser/desktop screenshots don't blow up context.
+ */
+function pruneOlderToolImages(messages: ModelMessage[], keepRecent: number): void {
+	let seen = 0;
+	for (let m = messages.length - 1; m >= 0; m--) {
+		const msg = messages[m];
+		if (!msg || msg.role !== 'tool' || !Array.isArray(msg.content)) continue;
+		for (let p = msg.content.length - 1; p >= 0; p--) {
+			const part = msg.content[p];
+			if (!part || part.type !== 'tool-result') continue;
+			const out = part.output;
+			if (out.type !== 'content' || !Array.isArray(out.value)) continue;
+			for (let v = out.value.length - 1; v >= 0; v--) {
+				const item = out.value[v];
+				if (item && item.type === 'file') {
+					seen++;
+					if (seen > keepRecent) {
+						out.value[v] = {
+							type: 'text',
+							text: '[earlier screenshot omitted to save context]',
+						};
+					}
+				}
+			}
+		}
 	}
 }
 

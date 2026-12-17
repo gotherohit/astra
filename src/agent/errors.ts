@@ -9,8 +9,9 @@ interface ApiErrorLike {
 	data?: {
 		error?: {
 			message?: string;
-			code?: string;
+			code?: string | number;
 			type?: string;
+			status?: string;
 		};
 	};
 	cause?: unknown;
@@ -91,10 +92,16 @@ export function formatAgentError(err: unknown): string {
 	const e = unwrapError(err);
 	const status = e.statusCode;
 	const detail = extractApiMessage(e) ?? 'Unknown error occurred.';
-	const errCode = e.data?.error?.code ?? e.data?.error?.type ?? '';
+	const errCode = String(e.data?.error?.code ?? e.data?.error?.type ?? '').toLowerCase();
+	const errStatus = String(e.data?.error?.status ?? '').toLowerCase();
 
 	if (status === 401) {
-		return `Authentication failed (401): ${detail}\nRun /config to update your API key (or re-run "gcloud auth application-default login" for Vertex AI).`;
+		const isVertex =
+			(e.url ?? '').includes('aiplatform.googleapis.com') ||
+			detail.toLowerCase().includes('vertex');
+		return isVertex
+			? `Authentication failed (401): ${detail}\nRe-run "gcloud auth application-default login" for Vertex AI.`
+			: `Authentication failed (401): ${detail}\nUpdate your API key in Settings (/config).`;
 	}
 	if (status === 403) {
 		return `Access denied (403): ${detail}`;
@@ -106,12 +113,15 @@ export function formatAgentError(err: unknown): string {
 		const isQuota =
 			errCode.includes('quota') ||
 			errCode.includes('credit') ||
+			errStatus.includes('resource_exhausted') ||
 			detail.toLowerCase().includes('credit') ||
 			detail.toLowerCase().includes('quota') ||
 			detail.toLowerCase().includes('billing');
+		const firstLine = detail.split('\n')[0]?.trim() || detail;
+		const concise = firstLine.length > 180 ? `${firstLine.slice(0, 177)}…` : firstLine;
 		return isQuota
-			? `Quota / billing error (429): ${detail}\nTip: Run /config to switch to another provider or local Ollama.`
-			: `Rate limit exceeded (429): ${detail}`;
+			? `Quota / billing error (429): ${concise}\nSwitch provider or model in Settings (/config).`
+			: `Rate limit exceeded (429): ${concise}`;
 	}
 	if (typeof status === 'number') {
 		return `Provider API error (${status}): ${detail}`;

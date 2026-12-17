@@ -63,6 +63,22 @@ describe('formatAgentError', () => {
 		expect(formatted).toContain('gcloud auth application-default login');
 	});
 
+	test('handles Gemini numeric error.code (429 RESOURCE_EXHAUSTED) without crashing', () => {
+		const geminiErr = {
+			statusCode: 429,
+			data: {
+				error: {
+					code: 429,
+					message: 'You exceeded your current quota.',
+					status: 'RESOURCE_EXHAUSTED',
+				},
+			},
+		};
+		const formatted = formatAgentError(geminiErr);
+		expect(formatted).toContain('Quota / billing error (429)');
+		expect(formatted).toContain('You exceeded your current quota.');
+	});
+
 	test('isUnsupportedProviderOptionError matches 400 reasoning/thinking rejections only', () => {
 		expect(
 			isUnsupportedProviderOptionError({

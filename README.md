@@ -15,9 +15,16 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - `write` — Create or overwrite files with automatic parent directory creation.
   - `edit` — Surgical search-and-replace editing with uniqueness checks and optional `replaceAll`.
   - `bash` — Shell execution with timeout, output caps, exit codes, and cancellation.
+  - `web_search` — Fast, zero-API-key web search (DuckDuckGo HTML by default, or Tavily/Brave when `TAVILY_API_KEY` / `BRAVE_API_KEY` is set) for researching concepts and discovering URLs without launching a browser.
   - `web_fetch` — Public HTTP/HTTPS page fetcher with HTML-to-text cleanup and SSRF protection blocking local/private network addresses.
+  - `browser` — Persistent Chrome/Edge/Chromium automation via `playwright-core` (`navigate`, `snapshot` with numbered `[e1]` element refs, `click`, `type`, `scroll`, `tabs`, `screenshot` returned directly as multimodal images).
+  - `computer` — Cross-platform desktop computer use (`screenshot` with HiDPI coordinate mapping, `click`, `double_click`, `right_click`, `drag`, `type`, `key`, `scroll`, `list_windows`, `focus_window`), strictly gated as high-risk in `PermissionManager`.
   - `load_skill` — Loads full `SKILL.md` instructions on demand.
   - `delegate_research` — Runs an isolated read-only research subagent (up to 10 steps) so large codebase investigations don't bloat the main context window.
+- **Voice Mode (CLI + Web Studio)**
+  - **Web Studio (`astra ui`):** Push-to-talk mic button + hands-free continuous Voice Mode toggle in the composer, live voice status bar with interrupt/barge-in, and `Settings → Voice` configuration.
+  - **CLI (`astra voice` or `/voice`):** Interactive push-to-talk terminal panel (`Space` to record/stop, `t` to toggle spoken replies, `Esc` to exit) with zero-install OS audio capture & TTS on Windows/macOS/Linux.
+  - **Pluggable STT & TTS (`~/.astra/config.json`):** Auto-detects OpenAI (`gpt-4o-mini-transcribe` / `gpt-4o-mini-tts`), Groq Whisper, active Gemini/Vertex native audio, browser Web Speech API, and offline OS-native TTS (`System.Speech` / `say` / `espeak-ng`).
 - **MCP Servers & Connectors (Local stdio + HTTP/HTTPS)**
   - Supports **local stdio MCP servers** (`command`, `args`, `env`, `cwd`) and **local/remote HTTP & HTTPS MCP connectors** (modern Streamable HTTP with automatic SSE fallback + Bearer/`${ENV_VAR}` headers).
   - Standard `mcpServers` JSON format in `~/.astra/mcp.json` (global) and `<workspace>/.astra/mcp.json` (project-scoped overrides).
@@ -116,6 +123,7 @@ On first launch, run `/config` inside Astra to choose a provider, select or ente
 ```bash
 astra                       # Launch the interactive terminal harness
 astra ui                    # Launch the local Web Studio UI (127.0.0.1, --port / --no-open)
+astra voice                 # Launch directly into CLI Voice Mode (or run /voice anytime)
 astra -p "<prompt>"         # One-shot / headless CLI mode (supports piped stdin)
 astra -p "<prompt>" --yes   # One-shot mode allowing non-destructive tools
 astra --resume, -r          # Pick and resume a saved session in the current folder

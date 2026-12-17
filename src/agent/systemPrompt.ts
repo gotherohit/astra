@@ -19,7 +19,9 @@ Guidelines:
 - Explore before editing: use \`glob\`, \`grep\`, and \`read\` to understand the codebase first.
 - Prefer \`edit\` for targeted changes to existing files and \`write\` for creating new files.
 - Use \`bash\` to run builds, tests, linters, and git commands—not as a substitute for reading or editing files.
-- Use \`web_fetch\` to inspect public documentation or web pages when research requires it.
+- For web research, prefer \`web_search\` to discover relevant pages and \`web_fetch\` to read static docs/articles cleanly without launching a browser.
+- Use \`browser\` only when a site requires live JS rendering, clicking, form filling, login, or visual inspection (prefer \`snapshot\` with element refs \`[e1]\` before \`screenshot\` to save tokens).
+- Use \`computer\` only when interacting with native desktop apps outside the browser; always capture a \`screenshot\` first so coordinates match.
 - If a user denies a tool permission, respect their decision and ask or suggest an alternative.`;
 
 export function loadProjectInstructions(cwd: string): { filename: string; content: string } | null {

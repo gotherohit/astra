@@ -1,5 +1,6 @@
 import { tool, type LanguageModel, type ToolSet } from 'ai';
 import { z } from 'zod';
+import type { ToolMediaAttachment } from '../types.js';
 import { readTool } from './read.js';
 import { globTool } from './glob.js';
 import { grepTool } from './grep.js';
@@ -7,8 +8,11 @@ import { writeTool } from './write.js';
 import { editTool } from './edit.js';
 import { bashTool } from './bash.js';
 import { webFetchTool } from './webFetch.js';
+import { webSearchTool } from './webSearch.js';
 import { loadSkillTool } from './loadSkill.js';
 import { delegateResearchTool } from './delegateResearch.js';
+import { browserTool } from './browser.js';
+import { computerTool } from './computer.js';
 
 export interface ToolContext {
 	cwd: string;
@@ -17,15 +21,29 @@ export interface ToolContext {
 	onBeforeFileModify?: (absPath: string) => void;
 }
 
+export interface RichToolOutput {
+	text: string;
+	images?: ToolMediaAttachment[];
+}
+
+export type ToolRunResult = string | RichToolOutput;
+
 export interface AstraTool<TInput = unknown> {
 	name: string;
 	description: string;
 	inputSchema: z.ZodType<TInput>;
-	run: (input: TInput, ctx: ToolContext) => Promise<string>;
+	run: (input: TInput, ctx: ToolContext) => Promise<ToolRunResult>;
 	readOnly?: boolean;
 	parallelSafe?: boolean;
 	requiresPermission?: boolean;
 	describeCall?: (input: TInput) => string;
+}
+
+export function normalizeToolOutput(result: ToolRunResult): RichToolOutput {
+	if (typeof result === 'string') {
+		return { text: result };
+	}
+	return result;
 }
 
 export const toolRegistry: Record<string, AstraTool<any>> = {
@@ -36,8 +54,11 @@ export const toolRegistry: Record<string, AstraTool<any>> = {
 	[editTool.name]: editTool,
 	[bashTool.name]: bashTool,
 	[webFetchTool.name]: webFetchTool,
+	[webSearchTool.name]: webSearchTool,
 	[loadSkillTool.name]: loadSkillTool,
 	[delegateResearchTool.name]: delegateResearchTool,
+	[browserTool.name]: browserTool,
+	[computerTool.name]: computerTool,
 };
 
 export function getTool(name: string): AstraTool<any> | undefined {
@@ -79,25 +100,34 @@ export function buildModelTools(extraTools?: ToolSet): ToolSet {
 	return modelTools;
 }
 
+export async function dispatchRich(
+	name: string,
+	rawInput: unknown,
+	ctx: ToolContext = { cwd: process.cwd() },
+): Promise<RichToolOutput> {
+	const t = toolRegistry[name];
+	if (t === undefined) {
+		return { text: `Error: unknown tool "${name}".` };
+	}
+
+	const parsed = t.inputSchema.safeParse(rawInput);
+	if (!parsed.success) {
+		return { text: `Error: invalid arguments for "${name}": ${parsed.error.message}` };
+	}
+
+	try {
+		return normalizeToolOutput(await t.run(parsed.data, ctx));
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err);
+		return { text: `Error while running "${name}": ${message}` };
+	}
+}
+
 export async function dispatch(
 	name: string,
 	rawInput: unknown,
 	ctx: ToolContext = { cwd: process.cwd() },
 ): Promise<string> {
-	const t = toolRegistry[name];
-	if (t === undefined) {
-		return `Error: unknown tool "${name}".`;
-	}
-
-	const parsed = t.inputSchema.safeParse(rawInput);
-	if (!parsed.success) {
-		return `Error: invalid arguments for "${name}": ${parsed.error.message}`;
-	}
-
-	try {
-		return await t.run(parsed.data, ctx);
-	} catch (err) {
-		const message = err instanceof Error ? err.message : String(err);
-		return `Error while running "${name}": ${message}`;
-	}
+	const res = await dispatchRich(name, rawInput, ctx);
+	return res.text;
 }

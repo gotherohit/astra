@@ -9,11 +9,24 @@ export type AppStatus =
 	| 'configuring'
 	| 'selecting-model'
 	| 'selecting-session'
-	| 'managing-mcp';
+	| 'managing-mcp'
+	| 'voice';
+
+export interface ToolMediaAttachment {
+	base64: string;
+	mediaType: string;
+	caption?: string;
+}
 
 export type AgentEvent =
 	| { type: 'tool-call'; toolName: string; input: unknown; summary?: string }
-	| { type: 'tool-result'; toolName: string; output: string; isError?: boolean }
+	| {
+			type: 'tool-result';
+			toolName: string;
+			output: string;
+			isError?: boolean;
+			images?: ToolMediaAttachment[];
+	  }
 	| { type: 'notice'; message: string };
 
 export type AgentActivity =

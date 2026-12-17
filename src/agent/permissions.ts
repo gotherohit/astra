@@ -98,6 +98,44 @@ export class PermissionManager {
 			}
 		}
 
+		// Computer-use OS input actions (mouse/keyboard/window control) are always high-risk
+		if (check.toolName === 'computer') {
+			const action =
+				typeof check.input === 'object' &&
+				check.input !== null &&
+				typeof (check.input as Record<string, unknown>).action === 'string'
+					? ((check.input as Record<string, unknown>).action as string)
+					: '';
+			if (action !== 'screenshot' && action !== 'list_windows' && action !== 'move') {
+				return {
+					toolName: check.toolName,
+					summary: check.summary,
+					input: check.input,
+					reason: `Controls OS desktop input (${action || 'action'}) — requires explicit confirmation`,
+					risk: 'high',
+				};
+			}
+		}
+
+		// Arbitrary page JS execution in browser is high-risk
+		if (check.toolName === 'browser') {
+			const action =
+				typeof check.input === 'object' &&
+				check.input !== null &&
+				typeof (check.input as Record<string, unknown>).action === 'string'
+					? ((check.input as Record<string, unknown>).action as string)
+					: '';
+			if (action === 'evaluate') {
+				return {
+					toolName: check.toolName,
+					summary: check.summary,
+					input: check.input,
+					reason: 'Executes arbitrary JavaScript inside the browser page',
+					risk: 'high',
+				};
+			}
+		}
+
 		if (outsideWorkspace) {
 			return {
 				toolName: check.toolName,

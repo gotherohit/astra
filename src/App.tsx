@@ -52,6 +52,9 @@ import { McpManagerModal } from './components/McpManagerModal.js';
 import { PermissionPrompt } from './components/PermissionPrompt.js';
 import { StatusBar } from './components/StatusBar.js';
 import { ActivityIndicator } from './components/ActivityIndicator.js';
+import { VoiceModePanel } from './components/VoiceModePanel.js';
+import { speakInCli } from './voice/index.js';
+import { closeSharedBrowserSession } from './agent/browser/BrowserSession.js';
 
 const agent = new AstraAgent();
 const mcpManager = new McpManager();
@@ -70,16 +73,29 @@ const EMPTY_USAGE: SessionUsage = {
 
 export interface AppProps {
 	openSessionPickerOnStart?: boolean;
+	openVoiceModeOnStart?: boolean;
 }
 
-export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
+export function App({
+	openSessionPickerOnStart = false,
+	openVoiceModeOnStart = false,
+}: AppProps = {}) {
 	const { exit } = useApp();
 	const { stdout } = useStdout();
 	const cwd = process.cwd();
 
 	const [status, setStatus] = useState<AppStatus>(
-		openSessionPickerOnStart ? 'selecting-session' : 'idle',
+		openSessionPickerOnStart
+			? 'selecting-session'
+			: openVoiceModeOnStart
+				? 'voice'
+				: 'idle',
 	);
+	const voiceReturnRef = useRef<{ active: boolean; autoSpeak: boolean }>({
+		active: openVoiceModeOnStart,
+		autoSpeak: true,
+	});
+	const voiceSpeakAbortRef = useRef<AbortController | null>(null);
 	const [sessionId, setSessionId] = useState<string>(() => crypto.randomUUID());
 	const sessionCreatedAtRef = useRef<Date>(new Date());
 
@@ -512,6 +528,11 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 						return;
 					}
 
+					case 'voice':
+						voiceReturnRef.current = { active: true, autoSpeak: true };
+						setStatus('voice');
+						return;
+
 					case 'status': {
 						const connectedMcp = mcpStatuses.filter((s) => s.state === 'connected');
 						const totalMcpTools = connectedMcp.reduce((sum, s) => sum + s.toolCount, 0);
@@ -814,6 +835,16 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 					compactedSummary: workingSummary,
 					usage: nextUsage,
 				});
+
+				if (voiceReturnRef.current.active && voiceReturnRef.current.autoSpeak && output.response) {
+					const speakAbort = new AbortController();
+					voiceSpeakAbortRef.current = speakAbort;
+					void speakInCli(output.response, { signal: speakAbort.signal }).finally(() => {
+						if (voiceSpeakAbortRef.current === speakAbort) {
+							voiceSpeakAbortRef.current = null;
+						}
+					});
+				}
 			} catch (err) {
 				appendNotice(trimmed, `⚠ ${formatAgentError(err)}`);
 			} finally {
@@ -823,7 +854,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 				setActivePrompt(null);
 				setActivity(null);
 				setRunStartedAt(null);
-				setStatus('idle');
+				setStatus(voiceReturnRef.current.active ? 'voice' : 'idle');
 			}
 		},
 		[
@@ -871,6 +902,7 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 				status !== 'selecting-model' &&
 				status !== 'selecting-session' &&
 				status !== 'managing-mcp' &&
+				status !== 'voice' &&
 				pendingPermission === null && (
 					<PromptInput
 						value={currentPrompt}
@@ -924,6 +956,23 @@ export function App({ openSessionPickerOnStart = false }: AppProps = {}) {
 					onReload={reloadMcp}
 					onDone={(notice) => {
 						if (notice) appendNotice('/mcp', notice);
+						setStatus('idle');
+					}}
+				/>
+			)}
+
+			{status === 'voice' && pendingPermission === null && (
+				<VoiceModePanel
+					onTranscript={(text, autoSpeak) => {
+						voiceSpeakAbortRef.current?.abort();
+						voiceReturnRef.current = { active: true, autoSpeak };
+						setStatus('idle');
+						void handleSubmit(text);
+					}}
+					onExit={() => {
+						voiceSpeakAbortRef.current?.abort();
+						voiceReturnRef.current = { active: false, autoSpeak: false };
+						void closeSharedBrowserSession();
 						setStatus('idle');
 					}}
 				/>

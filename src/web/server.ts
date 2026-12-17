@@ -28,12 +28,21 @@ import type { PermissionDecision, PermissionRequest } from '../agent/permissions
 import {
 	getAvailableModels,
 	getReasoningEffort,
+	getVoiceConfig,
 	loadConfig,
 	ReasoningEffortSchema,
 	saveConfig,
 	setProviderModel,
 	setReasoningEffort,
+	setVoiceConfig,
 } from '../config/config.js';
+import { closeSharedBrowserSession } from '../agent/browser/BrowserSession.js';
+import {
+	getVoiceCapabilities,
+	stripMarkdownForSpeech,
+	synthesizeSpeechBuffer,
+	transcribeAudio,
+} from '../voice/index.js';
 import { createCredentialStore } from '../config/credentials/index.js';
 import {
 	fetchOpenAICompatibleModels,
@@ -1192,6 +1201,72 @@ export async function startAstraWebServer(
 					return;
 				}
 
+				if (method === 'GET' && pathname === '/api/voice/config') {
+					const capabilities = await getVoiceCapabilities();
+					sendJson(res, 200, { voice: getVoiceConfig(), capabilities });
+					return;
+				}
+
+				if (method === 'POST' && pathname === '/api/voice/config') {
+					const body = await readJsonBody(req);
+					const updated = setVoiceConfig({
+						...(typeof body['sttProvider'] === 'string'
+							? { sttProvider: body['sttProvider'] as ReturnType<typeof getVoiceConfig>['sttProvider'] }
+							: {}),
+						...(typeof body['ttsProvider'] === 'string'
+							? { ttsProvider: body['ttsProvider'] as ReturnType<typeof getVoiceConfig>['ttsProvider'] }
+							: {}),
+						...(typeof body['ttsVoice'] === 'string' ? { ttsVoice: body['ttsVoice'] } : {}),
+						...(typeof body['autoSpeak'] === 'boolean' ? { autoSpeak: body['autoSpeak'] } : {}),
+						...(typeof body['handsFree'] === 'boolean' ? { handsFree: body['handsFree'] } : {}),
+						...(typeof body['language'] === 'string' ? { language: body['language'] } : {}),
+					});
+					const capabilities = await getVoiceCapabilities();
+					sendJson(res, 200, { ok: true, voice: updated, capabilities });
+					return;
+				}
+
+				if (method === 'POST' && pathname === '/api/voice/transcribe') {
+					const body = await readJsonBody(req, MAX_CHAT_BODY_BYTES);
+					const dataBase64 = typeof body['dataBase64'] === 'string' ? body['dataBase64'] : '';
+					const mediaType =
+						typeof body['mediaType'] === 'string' && body['mediaType'].trim() !== ''
+							? body['mediaType'].trim()
+							: 'audio/webm';
+					const language = typeof body['language'] === 'string' ? body['language'] : undefined;
+					if (!dataBase64) {
+						sendJson(res, 400, { error: 'Audio dataBase64 is required.' });
+						return;
+					}
+					const audioBuffer = Buffer.from(dataBase64, 'base64');
+					const result = await transcribeAudio({ audioBuffer, mediaType, language });
+					sendJson(res, 200, result);
+					return;
+				}
+
+				if (method === 'POST' && pathname === '/api/voice/speak') {
+					const body = await readJsonBody(req);
+					const text = typeof body['text'] === 'string' ? body['text'] : '';
+					const voice = typeof body['voice'] === 'string' ? body['voice'] : undefined;
+					const cleanText = stripMarkdownForSpeech(text);
+					if (!cleanText) {
+						sendJson(res, 200, { fallback: 'none', cleanText: '' });
+						return;
+					}
+					const synth = await synthesizeSpeechBuffer(text, { voice }).catch(() => null);
+					if (synth) {
+						sendJson(res, 200, {
+							provider: synth.provider,
+							mediaType: synth.mediaType,
+							audioBase64: synth.audioBuffer.toString('base64'),
+							cleanText,
+						});
+						return;
+					}
+					sendJson(res, 200, { fallback: 'browser', cleanText });
+					return;
+				}
+
 				sendJson(res, 404, { error: `Unknown API endpoint: ${method} ${pathname}` });
 				return;
 			}
@@ -1264,6 +1339,7 @@ export async function startAstraWebServer(
 			}
 		}
 		sseClients.clear();
+		await closeSharedBrowserSession().catch(() => {});
 		await mcp.closeAll().catch(() => {});
 		await new Promise<void>((resolveClose) => {
 			server.close(() => resolveClose());

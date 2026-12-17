@@ -290,6 +290,13 @@
             accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.ipynb,.txt,.md,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.rb,.go,.rs,.java,.kt,.c,.cpp,.h,.cs,.php,.sh,.ps1,.sql,.log,.svg,image/png,image/jpeg,image/webp,image/gif,application/pdf,text/*"
           />
 
+          <div class="voice-live-bar hidden" id="voiceLiveBar" aria-live="polite">
+            <span class="voice-dot" id="voiceLiveDot"></span>
+            <span class="voice-live-text" id="voiceLiveText">Listening…</span>
+            <button type="button" class="btn small" id="voiceSettingsBtn" title="Configure STT/TTS engine">Settings</button>
+            <button type="button" class="btn small" id="voiceStopSpeakBtn">Stop</button>
+          </div>
+
           <div class="composer-surface" id="composerSurface">
             <div class="attach-tray hidden" id="attachTray"></div>
             <textarea
@@ -306,6 +313,12 @@
                 <span class="composer-hint" id="composerHint">Enter to send · Shift+Enter newline</span>
               </div>
               <div class="composer-send">
+                <button type="button" class="voice-btn" id="voiceMicBtn" title="Voice input (push-to-talk)" aria-label="Voice input">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                </button>
+                <button type="button" class="voice-btn" id="voiceModeBtn" title="Toggle hands-free Voice Mode (auto-send + spoken replies)" aria-label="Hands-free Voice Mode" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+                </button>
                 <button type="button" class="send-circle stop hidden" id="stopBtn" title="Stop generation (Esc)" aria-label="Stop generation">
                   <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
                 </button>
@@ -336,6 +349,7 @@
         <button type="button" class="tab-btn active" data-tab="models" role="tab">Models</button>
         <button type="button" class="tab-btn" data-tab="mcp" role="tab">MCP <span class="tab-count" id="tabMcpCount">0/0</span></button>
         <button type="button" class="tab-btn" data-tab="skills" role="tab">Skills <span class="tab-count" id="tabSkillsCount">0</span></button>
+        <button type="button" class="tab-btn" data-tab="voice" role="tab">Voice</button>
         <button type="button" class="tab-btn" data-tab="general" role="tab">General</button>
       </div>
 
@@ -474,6 +488,60 @@
         </div>
       </div>
 
+      <!-- Tab: Voice -->
+      <div class="tab-panel hidden" id="tab-voice">
+        <form id="voiceConfigForm" class="modal-body">
+          <div class="field">
+            <label for="voiceSttProvider">Speech-to-Text (STT) Engine</label>
+            <select id="voiceSttProvider">
+              <option value="auto">Auto (Live Browser streaming in Web UI · OpenAI/Groq/Gemini in CLI)</option>
+              <option value="browser">Browser Web Speech API (Live real-time, free, no API key)</option>
+              <option value="openai">OpenAI (gpt-4o-mini-transcribe / Whisper)</option>
+              <option value="groq">Groq Whisper (whisper-large-v3-turbo)</option>
+              <option value="gemini">Active Gemini / Vertex Model</option>
+            </select>
+            <small id="voiceSttHint">Detects configured provider keys automatically.</small>
+          </div>
+          <div class="field">
+            <label for="voiceTtsProvider">Text-to-Speech (TTS) Engine</label>
+            <select id="voiceTtsProvider">
+              <option value="auto">Auto (OpenAI TTS → Browser / OS Speech)</option>
+              <option value="browser">Browser SpeechSynthesis (Free)</option>
+              <option value="openai">OpenAI TTS (gpt-4o-mini-tts)</option>
+              <option value="system">OS Native Speech (CLI)</option>
+              <option value="off">Off (Dictation only)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="voiceTtsVoice">OpenAI TTS Voice</label>
+            <select id="voiceTtsVoice">
+              <option value="alloy">alloy</option>
+              <option value="coral">coral</option>
+              <option value="echo">echo</option>
+              <option value="fable">fable</option>
+              <option value="nova">nova</option>
+              <option value="onyx">onyx</option>
+              <option value="sage">sage</option>
+              <option value="shimmer">shimmer</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="voiceLanguage">Language (ISO code)</label>
+            <input id="voiceLanguage" type="text" placeholder="en" value="en" />
+          </div>
+          <div class="list-row">
+            <div class="list-row-info">
+              <div class="list-row-title">Auto-speak replies in Voice Mode</div>
+              <div class="list-row-sub">Speaks Astra's response aloud when you send via voice</div>
+            </div>
+            <input id="voiceAutoSpeak" type="checkbox" checked />
+          </div>
+          <div class="modal-foot">
+            <button type="submit" class="btn primary">Save Voice Settings</button>
+          </div>
+        </form>
+      </div>
+
       <!-- Tab: General -->
       <div class="tab-panel hidden" id="tab-general">
         <div class="modal-body">
@@ -521,7 +589,13 @@
     </div>
   </div>
 
-  <div class="toast hidden" id="toast"></div>
+  <div class="toast hidden" id="toast" role="status" aria-live="polite">
+    <div class="toast-head" id="toastDragHandle" title="Drag to move · Click message to pin">
+      <span class="toast-badge" id="toastBadge">Notice</span>
+      <button type="button" class="toast-close" id="toastCloseBtn" aria-label="Close notification">&times;</button>
+    </div>
+    <div class="toast-body" id="toastBody"></div>
+  </div>
   <script src="./app.js" type="module"></script>
 </body>
 </html>

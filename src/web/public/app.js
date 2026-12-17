@@ -63,13 +63,103 @@ function esc(s) {
 }
 
 let toastTimer = null;
+let toastPinned = false;
+let toastHovering = false;
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  toastPinned = false;
+  const el = $('toast');
+  el.classList.add('hidden');
+  el.classList.remove('pinned');
+}
+
+function scheduleToastDismiss() {
+  clearTimeout(toastTimer);
+  if (toastPinned || toastHovering) return;
+  toastTimer = setTimeout(() => hideToast(), 5000);
+}
+
 function showToast(msg) {
   const el = $('toast');
-  el.textContent = msg;
+  const body = $('toastBody');
+  const badge = $('toastBadge');
+  toastPinned = false;
+  el.classList.remove('pinned');
+  if (badge) badge.textContent = 'Notice · click to pin';
+  if (body) {
+    body.textContent = msg;
+    body.scrollTop = 0;
+  } else {
+    el.textContent = msg;
+  }
   el.classList.remove('hidden');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+  scheduleToastDismiss();
 }
+
+(function initInteractiveToast() {
+  const el = $('toast');
+  const handle = $('toastDragHandle');
+  const closeBtn = $('toastCloseBtn');
+  const badge = $('toastBadge');
+  if (!el) return;
+
+  closeBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    hideToast();
+  });
+
+  el.addEventListener('mouseenter', () => {
+    toastHovering = true;
+    clearTimeout(toastTimer);
+  });
+  el.addEventListener('mouseleave', () => {
+    toastHovering = false;
+    scheduleToastDismiss();
+  });
+
+  el.addEventListener('click', () => {
+    if (!toastPinned) {
+      toastPinned = true;
+      clearTimeout(toastTimer);
+      el.classList.add('pinned');
+      if (badge) badge.textContent = 'Pinned · drag or close';
+    }
+  });
+
+  // Draggable header
+  let dragging = false;
+  let offsetX = 0;
+  let offsetY = 0;
+  handle?.addEventListener('pointerdown', (e) => {
+    if (e.target === closeBtn) return;
+    dragging = true;
+    toastPinned = true;
+    clearTimeout(toastTimer);
+    el.classList.add('pinned');
+    if (badge) badge.textContent = 'Pinned · drag or close';
+    const rect = el.getBoundingClientRect();
+    offsetX = e.clientX - rect.left;
+    offsetY = e.clientY - rect.top;
+    el.style.right = 'auto';
+    el.style.bottom = 'auto';
+    el.style.left = `${rect.left}px`;
+    el.style.top = `${rect.top}px`;
+    handle.setPointerCapture(e.pointerId);
+  });
+  handle?.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const maxX = Math.max(8, window.innerWidth - el.offsetWidth - 8);
+    const maxY = Math.max(8, window.innerHeight - el.offsetHeight - 8);
+    const nextX = Math.min(Math.max(8, e.clientX - offsetX), maxX);
+    const nextY = Math.min(Math.max(8, e.clientY - offsetY), maxY);
+    el.style.left = `${nextX}px`;
+    el.style.top = `${nextY}px`;
+  });
+  const endDrag = () => { dragging = false; };
+  handle?.addEventListener('pointerup', endDrag);
+  handle?.addEventListener('pointercancel', endDrag);
+})();
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -414,6 +504,7 @@ function renderSegmentsHTML(segments, options = {}) {
     }
   }
   const cards = [];
+  const usedResultIndices = new Set();
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
     if (seg.type === 'text') {
@@ -423,30 +514,56 @@ function renderSegmentsHTML(segments, options = {}) {
     } else if (seg.type === 'notice') {
       cards.push(`<div class="notice-chip">${esc(seg.message)}</div>`);
     } else if (seg.type === 'tool-call') {
-      const next = segments[i + 1];
       let hasResult = false;
       let resultOutput = '';
+      let resultImages = null;
       let isError = false;
-      if (next && next.type === 'tool-result' && next.toolName === seg.toolName) {
-        hasResult = true;
-        resultOutput = next.output || '';
-        isError = Boolean(next.isError);
-        i++;
+      for (let k = i + 1; k < segments.length; k++) {
+        if (usedResultIndices.has(k)) continue;
+        const cand = segments[k];
+        if (cand && cand.type === 'tool-result' && cand.toolName === seg.toolName) {
+          usedResultIndices.add(k);
+          hasResult = true;
+          resultOutput = cand.output || '';
+          resultImages = Array.isArray(cand.images) && cand.images.length > 0 ? cand.images : null;
+          isError = Boolean(cand.isError);
+          break;
+        }
       }
       const cls = isError ? ' error' : hasResult ? '' : ' running';
       const label = isError ? 'error' : hasResult ? 'done' : 'running';
       const summary = seg.summary || (seg.input ? JSON.stringify(seg.input) : '');
+      const imgsHtml = resultImages
+        ? `<div class="tool-shot-grid">${resultImages
+            .map(
+              (img) =>
+                `<img class="tool-shot-img" src="data:${esc(img.mediaType || 'image/jpeg')};base64,${img.base64}" alt="${esc(img.caption || 'screenshot')}" loading="lazy" />`,
+            )
+            .join('')}</div>`
+        : '';
       cards.push(
         `<details class="tool-card${cls}">` +
           `<summary>${toolIconSvg(seg.toolName)}<span class="tname">${esc(seg.toolName)}</span><span class="tsum">${esc(summary)}</span><span class="tool-state">${label}</span></summary>` +
           (resultOutput ? `<pre>${esc(resultOutput)}</pre>` : '') +
+          imgsHtml +
         `</details>`
       );
     } else if (seg.type === 'tool-result') {
+      if (usedResultIndices.has(i)) continue;
+      const imgsHtml =
+        Array.isArray(seg.images) && seg.images.length > 0
+          ? `<div class="tool-shot-grid">${seg.images
+              .map(
+                (img) =>
+                  `<img class="tool-shot-img" src="data:${esc(img.mediaType || 'image/jpeg')};base64,${img.base64}" alt="${esc(img.caption || 'screenshot')}" loading="lazy" />`,
+              )
+              .join('')}</div>`
+          : '';
       cards.push(
         `<details class="tool-card${seg.isError ? ' error' : ''}">` +
           `<summary>${toolIconSvg(seg.toolName)}<span class="tname">${esc(seg.toolName)}</span><span class="tsum">tool output</span><span class="tool-state">${seg.isError ? 'error' : 'done'}</span></summary>` +
           `<pre>${esc(seg.output)}</pre>` +
+          imgsHtml +
         `</details>`
       );
     }
@@ -899,7 +1016,13 @@ function connectEvents() {
   es.addEventListener('segment', (e) => {
     const seg = JSON.parse(e.data);
     state.liveSegments.push(seg);
-    $('liveSegments').innerHTML = renderSegmentsHTML(state.liveSegments);
+    const liveEl = $('liveSegments');
+    const wasNearBottom =
+      liveEl.scrollHeight - liveEl.scrollTop - liveEl.clientHeight < 48;
+    liveEl.innerHTML = renderSegmentsHTML(state.liveSegments);
+    if (wasNearBottom) {
+      liveEl.scrollTop = liveEl.scrollHeight;
+    }
     scrollToBottom();
   });
 
@@ -952,14 +1075,26 @@ function connectEvents() {
       state.snapshot.session.compactedSummary = data.compactedSummary;
       state.snapshot.isRunning = false;
       renderSnapshot(state.snapshot);
+      if (data.turn && !data.turn.isSystemNotice && (voiceState.handsFree || voiceState.pendingVoiceReply)) {
+        voiceState.pendingVoiceReply = false;
+        void speakVoiceReply(data.turn.agentResponse || '');
+      }
     }
   });
 
   es.addEventListener('run-error', (e) => {
     const data = JSON.parse(e.data);
-    showToast(data.message || 'Agent error');
+    showToast(String(data.message || 'Agent error'));
     setRunningUI(false);
   });
+
+  es.onerror = () => {
+    if (state.snapshot?.isRunning || !$('liveTurn').classList.contains('hidden')) {
+      setRunningUI(false);
+      $('liveTurn').classList.add('hidden');
+      showToast('Lost connection to local Astra server. Restart "astra ui" if it exited.');
+    }
+  };
 }
 
 // ---------- Modals & Settings Tabs ----------
@@ -1013,6 +1148,7 @@ async function openSettingsModal(tab = 'models') {
     $('skillError').classList.add('hidden');
     renderMcpList(state.snapshot?.mcpStatuses || []);
     renderSkillsList(state.snapshot?.skills || []);
+    void loadVoiceSettingsIntoModal();
     switchSettingsTab(tab);
     openModal('settingsModal');
   } catch (err) {
@@ -1372,6 +1508,9 @@ function autoResizeInput() {
 // ---------- Actions ----------
 
 async function sendPrompt() {
+  if (voiceState.recording) {
+    stopVoiceCapture();
+  }
   const input = $('promptInput');
   const raw = input.value.trim();
   const hasFiles = state.pendingAttachments.length > 0;
@@ -1384,6 +1523,7 @@ async function sendPrompt() {
     if (raw === '/config') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('models'); return; }
     if (raw === '/mcp') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('mcp'); return; }
     if (raw === '/skills') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('skills'); return; }
+    if (raw === '/voice') { input.value = ''; autoResizeInput(); updateSendEnabled(); toggleHandsFreeVoiceMode(); return; }
     if (raw === '/diff') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openDiffModal(); return; }
     if (raw === '/new' || raw === '/clear') {
       input.value = ''; autoResizeInput(); updateSendEnabled();
@@ -1997,6 +2137,360 @@ $('skillsReloadBtn').addEventListener('click', async () => {
   showToast(`Reloaded ${res.count} skill(s)`);
 });
 
+// ---------- Voice Mode (STT + TTS + Hands-Free) ----------
+const voiceState = {
+  config: { sttProvider: 'auto', ttsProvider: 'auto', ttsVoice: 'alloy', autoSpeak: true, handsFree: false, language: 'en' },
+  capabilities: null,
+  recording: false,
+  speaking: false,
+  handsFree: false,
+  pendingVoiceReply: false,
+  mediaRecorder: null,
+  mediaStream: null,
+  audioChunks: [],
+  recognition: null,
+  activeAudio: null,
+};
+
+function setVoiceLiveBar(visible, text = '', mode = '') {
+  const bar = $('voiceLiveBar');
+  const dot = $('voiceLiveDot');
+  const label = $('voiceLiveText');
+  if (!bar) return;
+  bar.classList.toggle('hidden', !visible);
+  if (label) label.textContent = text;
+  if (dot) {
+    dot.classList.toggle('recording', mode === 'recording');
+    dot.classList.toggle('speaking', mode === 'speaking');
+  }
+}
+
+async function loadVoiceSettingsIntoModal() {
+  try {
+    const res = await api('/api/voice/config');
+    voiceState.config = res.voice || voiceState.config;
+    voiceState.capabilities = res.capabilities || null;
+    if ($('voiceSttProvider')) $('voiceSttProvider').value = voiceState.config.sttProvider || 'auto';
+    if ($('voiceTtsProvider')) $('voiceTtsProvider').value = voiceState.config.ttsProvider || 'auto';
+    if ($('voiceTtsVoice')) $('voiceTtsVoice').value = voiceState.config.ttsVoice || 'alloy';
+    if ($('voiceLanguage')) $('voiceLanguage').value = voiceState.config.language || 'en';
+    if ($('voiceAutoSpeak')) $('voiceAutoSpeak').checked = voiceState.config.autoSpeak !== false;
+    if ($('voiceSttHint') && voiceState.capabilities) {
+      $('voiceSttHint').textContent =
+        `Available STT: ${voiceState.capabilities.sttAvailable.join(', ')} · Recommended: ${voiceState.capabilities.recommendedStt}`;
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function stopVoicePlayback() {
+  if (voiceState.activeAudio) {
+    try { voiceState.activeAudio.pause(); } catch {}
+    voiceState.activeAudio = null;
+  }
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch {}
+  }
+  voiceState.speaking = false;
+  if (!voiceState.recording && !voiceState.handsFree) {
+    setVoiceLiveBar(false);
+  }
+}
+
+async function speakVoiceReply(text) {
+  if (!text || voiceState.config.ttsProvider === 'off' || voiceState.config.autoSpeak === false) {
+    if (voiceState.handsFree) startBrowserSpeechRecognition(true);
+    return;
+  }
+  stopVoicePlayback();
+  voiceState.speaking = true;
+  setVoiceLiveBar(true, 'Speaking reply… (click Stop to interrupt)', 'speaking');
+
+  const finishSpeaking = () => {
+    voiceState.speaking = false;
+    if (voiceState.handsFree) {
+      startBrowserSpeechRecognition(true);
+    } else {
+      setVoiceLiveBar(false);
+    }
+  };
+
+  try {
+    const res = await api('/api/voice/speak', {
+      method: 'POST',
+      body: JSON.stringify({ text, voice: voiceState.config.ttsVoice }),
+    });
+    if (res.audioBase64) {
+      const audio = new Audio(`data:${res.mediaType || 'audio/mpeg'};base64,${res.audioBase64}`);
+      voiceState.activeAudio = audio;
+      audio.onended = finishSpeaking;
+      audio.onerror = finishSpeaking;
+      await audio.play();
+      return;
+    }
+    const cleanText = res.cleanText || text;
+    if (cleanText && 'speechSynthesis' in window) {
+      const utter = new SpeechSynthesisUtterance(cleanText);
+      utter.lang = voiceState.config.language || 'en-US';
+      utter.onend = finishSpeaking;
+      utter.onerror = finishSpeaking;
+      window.speechSynthesis.speak(utter);
+      return;
+    }
+  } catch {
+    // fall through
+  }
+  finishSpeaking();
+}
+
+function getSpeechRecognitionCtor() {
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+}
+
+function startBrowserSpeechRecognition(autoSend = false) {
+  const SR = getSpeechRecognitionCtor();
+  if (!SR) return false;
+  stopVoiceCapture();
+  const input = $('promptInput');
+  const baseText = input.value.trim();
+  const rec = new SR();
+  rec.lang = voiceState.config.language || 'en-US';
+  rec.interimResults = true;
+  rec.continuous = !autoSend;
+  voiceState.recognition = rec;
+  voiceState.recording = true;
+  $('voiceMicBtn')?.classList.add('recording');
+  setVoiceLiveBar(
+    true,
+    autoSend
+      ? 'Hands-free live voice (Browser) — speak, pause to send'
+      : 'Live dictation (Browser) — text streams as you speak · click mic or press Enter',
+    'recording',
+  );
+
+  let finalTranscript = '';
+  let sentViaAuto = false;
+  const applyLiveText = (text) => {
+    const combined = baseText ? `${baseText} ${text}`.trim() : text.trim();
+    input.value = combined;
+    autoResizeInput();
+    updateSendEnabled();
+  };
+
+  rec.onresult = (event) => {
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const t = event.results[i][0].transcript;
+      if (event.results[i].isFinal) finalTranscript += t;
+      else interim += t;
+    }
+    const live = (finalTranscript + interim).trim();
+    if (live) {
+      applyLiveText(live);
+    }
+  };
+  rec.onerror = (e) => {
+    voiceState.recording = false;
+    $('voiceMicBtn')?.classList.remove('recording');
+    if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      showToast(`Voice input error: ${e.error}`);
+    }
+    if (voiceState.handsFree && e.error === 'no-speech') {
+      setTimeout(() => {
+        if (voiceState.handsFree && !voiceState.speaking && !state.snapshot?.isRunning) {
+          startBrowserSpeechRecognition(true);
+        }
+      }, 400);
+    } else if (!voiceState.handsFree) {
+      setVoiceLiveBar(false);
+    }
+  };
+  rec.onend = () => {
+    voiceState.recording = false;
+    voiceState.recognition = null;
+    $('voiceMicBtn')?.classList.remove('recording');
+    const text = finalTranscript.trim();
+    if (text && !sentViaAuto) {
+      applyLiveText(text);
+      if (autoSend || voiceState.handsFree) {
+        sentViaAuto = true;
+        voiceState.pendingVoiceReply = true;
+        setVoiceLiveBar(true, 'Sending voice prompt…', '');
+        void sendPrompt();
+      } else {
+        setVoiceLiveBar(false);
+        input.focus();
+      }
+    } else if (voiceState.handsFree && !voiceState.speaking && !state.snapshot?.isRunning) {
+      setTimeout(() => {
+        if (voiceState.handsFree) startBrowserSpeechRecognition(true);
+      }, 400);
+    } else {
+      setVoiceLiveBar(false);
+    }
+  };
+  rec.start();
+  return true;
+}
+
+async function startMediaRecorderCapture() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showToast('Microphone API unavailable in this browser.');
+    return;
+  }
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  voiceState.mediaStream = stream;
+  voiceState.audioChunks = [];
+  const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+    ? 'audio/webm;codecs=opus'
+    : 'audio/webm';
+  const recorder = new MediaRecorder(stream, { mimeType });
+  voiceState.mediaRecorder = recorder;
+  voiceState.recording = true;
+  $('voiceMicBtn')?.classList.add('recording');
+  setVoiceLiveBar(true, 'Recording… click mic again to transcribe', 'recording');
+
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) voiceState.audioChunks.push(e.data);
+  };
+  recorder.onstop = async () => {
+    voiceState.recording = false;
+    $('voiceMicBtn')?.classList.remove('recording');
+    voiceState.mediaStream?.getTracks().forEach((t) => t.stop());
+    voiceState.mediaStream = null;
+    const blob = new Blob(voiceState.audioChunks, { type: mimeType });
+    voiceState.audioChunks = [];
+    if (blob.size < 256) {
+      setVoiceLiveBar(false);
+      return;
+    }
+    setVoiceLiveBar(true, 'Transcribing audio…', '');
+    try {
+      const arr = await blob.arrayBuffer();
+      let binary = '';
+      const bytes = new Uint8Array(arr);
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      const res = await api('/api/voice/transcribe', {
+        method: 'POST',
+        body: JSON.stringify({
+          dataBase64: btoa(binary),
+          mediaType: mimeType.split(';')[0],
+          language: voiceState.config.language,
+        }),
+      });
+      const text = (res.text || '').trim();
+      if (text) {
+        const input = $('promptInput');
+        input.value = input.value.trim() ? `${input.value.trim()} ${text}` : text;
+        autoResizeInput();
+        updateSendEnabled();
+        if (voiceState.handsFree) {
+          voiceState.pendingVoiceReply = true;
+          void sendPrompt();
+        } else {
+          input.focus();
+          setVoiceLiveBar(false);
+        }
+      } else {
+        showToast('No speech detected.');
+        setVoiceLiveBar(false);
+      }
+    } catch (err) {
+      showToast(err.message);
+      setVoiceLiveBar(false);
+    }
+  };
+  recorder.start();
+}
+
+function stopVoiceCapture() {
+  if (voiceState.recognition) {
+    try { voiceState.recognition.stop(); } catch {}
+    voiceState.recognition = null;
+  }
+  if (voiceState.mediaRecorder && voiceState.mediaRecorder.state !== 'inactive') {
+    try { voiceState.mediaRecorder.stop(); } catch {}
+  }
+  voiceState.recording = false;
+  $('voiceMicBtn')?.classList.remove('recording');
+}
+
+async function togglePushToTalk() {
+  stopVoicePlayback();
+  if (voiceState.recording) {
+    stopVoiceCapture();
+    return;
+  }
+  // Prefer instant real-time Browser Web Speech API in Web Studio for 'auto' or 'browser'
+  const preferBrowser =
+    voiceState.config.sttProvider === 'browser' ||
+    voiceState.config.sttProvider === 'auto';
+  if (preferBrowser && startBrowserSpeechRecognition(false)) {
+    return;
+  }
+  try {
+    await startMediaRecorderCapture();
+  } catch (err) {
+    if (!startBrowserSpeechRecognition(false)) {
+      showToast(err.message || 'Microphone access denied');
+    }
+  }
+}
+
+function toggleHandsFreeVoiceMode() {
+  voiceState.handsFree = !voiceState.handsFree;
+  const btn = $('voiceModeBtn');
+  if (btn) {
+    btn.classList.toggle('active', voiceState.handsFree);
+    btn.setAttribute('aria-pressed', String(voiceState.handsFree));
+  }
+  if (voiceState.handsFree) {
+    showToast('Hands-free Voice Mode ON');
+    if (!startBrowserSpeechRecognition(true)) {
+      void togglePushToTalk();
+    }
+  } else {
+    stopVoiceCapture();
+    stopVoicePlayback();
+    setVoiceLiveBar(false);
+    showToast('Voice Mode OFF');
+  }
+}
+
+$('voiceMicBtn')?.addEventListener('click', () => void togglePushToTalk());
+$('voiceModeBtn')?.addEventListener('click', () => toggleHandsFreeVoiceMode());
+$('voiceSettingsBtn')?.addEventListener('click', () => void openSettingsModal('voice'));
+$('voiceStopSpeakBtn')?.addEventListener('click', () => {
+  voiceState.handsFree = false;
+  $('voiceModeBtn')?.classList.remove('active');
+  stopVoiceCapture();
+  stopVoicePlayback();
+  setVoiceLiveBar(false);
+});
+$('voiceConfigForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const res = await api('/api/voice/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        sttProvider: $('voiceSttProvider').value,
+        ttsProvider: $('voiceTtsProvider').value,
+        ttsVoice: $('voiceTtsVoice').value,
+        language: $('voiceLanguage').value.trim() || 'en',
+        autoSpeak: $('voiceAutoSpeak').checked,
+      }),
+    });
+    voiceState.config = res.voice;
+    voiceState.capabilities = res.capabilities;
+    showToast('Voice settings saved');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
 // ---------- Boot ----------
 async function boot() {
   initTheme();
@@ -2004,6 +2498,7 @@ async function boot() {
     const snap = await api('/api/state');
     renderSnapshot(snap);
     connectEvents();
+    void loadVoiceSettingsIntoModal();
   } catch (err) {
     showToast(err.message);
   }

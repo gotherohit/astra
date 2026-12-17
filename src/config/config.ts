@@ -16,6 +16,29 @@ export const ReasoningEffortSchema = z.enum(['auto', 'low', 'medium', 'high']);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 export const DEFAULT_REASONING_EFFORT: ReasoningEffort = 'medium';
 
+export const VoiceSttProviderSchema = z.enum(['auto', 'openai', 'groq', 'gemini', 'browser']);
+export const VoiceTtsProviderSchema = z.enum(['auto', 'openai', 'system', 'browser', 'off']);
+
+export const VoiceConfigSchema = z.object({
+	sttProvider: VoiceSttProviderSchema.default('auto'),
+	ttsProvider: VoiceTtsProviderSchema.default('auto'),
+	ttsVoice: z.string().default('alloy'),
+	autoSpeak: z.boolean().default(true),
+	handsFree: z.boolean().default(false),
+	language: z.string().default('en'),
+});
+
+export type VoiceConfig = z.infer<typeof VoiceConfigSchema>;
+
+export const DEFAULT_VOICE_CONFIG: VoiceConfig = {
+	sttProvider: 'auto',
+	ttsProvider: 'auto',
+	ttsVoice: 'alloy',
+	autoSpeak: true,
+	handsFree: false,
+	language: 'en',
+};
+
 // Provider facts live in registry. User choice for the provider for the moment live in config
 
 const ProviderConfigSchema = z.object({
@@ -34,6 +57,7 @@ const AstraConfigSchema = z.object({
 	version: z.string(),
 	activeProvider: z.string().nullable(),
 	reasoningEffort: ReasoningEffortSchema.optional(),
+	voice: VoiceConfigSchema.optional(),
 	providers: z.record(z.string(), ProviderConfigSchema),
 });
 
@@ -163,4 +187,19 @@ export function setReasoningEffort(
 	config.reasoningEffort = effort;
 	saveConfig(config, file);
 	return config;
+}
+
+export function getVoiceConfig(config: AstraConfig = loadConfig()): VoiceConfig {
+	return { ...DEFAULT_VOICE_CONFIG, ...(config.voice ?? {}) };
+}
+
+export function setVoiceConfig(
+	patch: Partial<VoiceConfig>,
+	file: string = CONFIG_FILE,
+): VoiceConfig {
+	const config = loadConfig(file);
+	const merged = VoiceConfigSchema.parse({ ...DEFAULT_VOICE_CONFIG, ...(config.voice ?? {}), ...patch });
+	config.voice = merged;
+	saveConfig(config, file);
+	return merged;
 }
