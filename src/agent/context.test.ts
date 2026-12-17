@@ -19,6 +19,7 @@ import {
 	compactConversation,
 	serializeTurnForCompaction,
 	shouldAutoCompact,
+	summarizeTurnTools,
 	truncateForModel,
 } from './context.js';
 import { buildSystemPrompt } from './systemPrompt.js';
@@ -162,5 +163,30 @@ describe('context & system prompt', () => {
 		expect(parts[1]?.mediaType).toBe('image/png');
 		expect(parts[2]?.type).toBe('file');
 		expect(parts[2]?.mediaType).toBe('application/pdf');
+	});
+
+	test('summarizeTurnTools & buildBoundedMessages preserve prior-turn tool traces', () => {
+		const turn: ConversationTurn = {
+			id: 't1',
+			userPrompt: 'Check MakeMyTrip Goa packages',
+			agentResponse: 'Found 4 packages starting at ₹5,523.',
+			segments: [
+				{ type: 'tool-call', toolName: 'browser', input: { action: 'goto' }, summary: 'goto makemytrip.com' },
+				{ type: 'tool-result', toolName: 'browser', output: 'Loaded page' },
+				{ type: 'tool-call', toolName: 'web_search', input: { query: 'goa' }, summary: 'goa packages' },
+				{ type: 'tool-result', toolName: 'web_search', output: 'Error', isError: true },
+			],
+			timestamp: new Date(),
+		};
+
+		const summary = summarizeTurnTools(turn);
+		expect(summary).toContain('Verified tools executed in this turn');
+		expect(summary).toContain('browser(goto makemytrip.com)');
+		expect(summary).toContain('web_search(goa packages)');
+
+		const msgs = buildBoundedMessages([turn], 'Compare with Goibibo');
+		const assistantMsg = msgs.find((m) => m.role === 'assistant');
+		expect(String(assistantMsg?.content)).toContain('Verified tools executed in this turn');
+		expect(String(assistantMsg?.content)).toContain('Found 4 packages');
 	});
 });

@@ -1,10 +1,5 @@
 #!/usr/bin/env node
-import { render } from 'ink';
-import { App } from './App.js';
 import { PACKAGE_META } from './meta.js';
-import { runSelfUninstall, runSelfUpdate } from './updater/index.js';
-import { runHeadless } from './cli/headless.js';
-import { runWebUiCommand } from './web/server.js';
 
 const CLI_HELP = `${PACKAGE_META.name} v${PACKAGE_META.version}
 An agentic terminal UI harness built with React + Ink.
@@ -48,12 +43,14 @@ async function main() {
 			}
 			port = parsed;
 		}
+		const { runWebUiCommand } = await import('./web/server.js');
 		process.exitCode = await runWebUiCommand({ port, open: !noOpen });
 		return;
 	}
 
 	if (first === 'update') {
 		const force = args.includes('--force') || args.includes('-f');
+		const { runSelfUpdate } = await import('./updater/index.js');
 		const exitCode = await runSelfUpdate({ force });
 		process.exitCode = exitCode;
 		return;
@@ -63,6 +60,7 @@ async function main() {
 		const purge = args.includes('--purge') || args.includes('--all');
 		const yes = args.includes('--yes') || args.includes('-y');
 		const force = args.includes('--force') || args.includes('-f');
+		const { runSelfUninstall } = await import('./updater/index.js');
 		const exitCode = await runSelfUninstall({ purge, yes, force });
 		process.exitCode = exitCode;
 		return;
@@ -79,17 +77,20 @@ async function main() {
 			process.exitCode = 1;
 			return;
 		}
+		const { runHeadless } = await import('./cli/headless.js');
 		process.exitCode = await runHeadless({ prompt, allowAllTools });
 		return;
 	}
 
 	if (first === 'voice') {
+		const [{ render }, { App }] = await Promise.all([import('ink'), import('./App.js')]);
 		const { waitUntilExit } = render(<App openVoiceModeOnStart />);
 		await waitUntilExit();
 		return;
 	}
 
 	if (first === '--resume' || first === '-r') {
+		const [{ render }, { App }] = await Promise.all([import('ink'), import('./App.js')]);
 		const { waitUntilExit } = render(<App openSessionPickerOnStart />);
 		await waitUntilExit();
 		return;
@@ -101,6 +102,7 @@ async function main() {
 		return;
 	}
 
+	const [{ render }, { App }] = await Promise.all([import('ink'), import('./App.js')]);
 	const { waitUntilExit } = render(<App />);
 	await waitUntilExit();
 }

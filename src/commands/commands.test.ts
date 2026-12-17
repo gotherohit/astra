@@ -43,6 +43,23 @@ describe('parseSlashCommand', () => {
 		expect(parseSlashCommand('/usage')).toEqual({ kind: 'usage' });
 		expect(parseSlashCommand('/permissions')).toEqual({ kind: 'permissions', reset: false });
 		expect(parseSlashCommand('/permissions reset')).toEqual({ kind: 'permissions', reset: true });
+		expect(parseSlashCommand('/plan')).toEqual({ kind: 'plan', action: 'toggle' });
+		expect(parseSlashCommand('/plan on')).toEqual({ kind: 'plan', action: 'on' });
+		expect(parseSlashCommand('/plan off')).toEqual({ kind: 'plan', action: 'off' });
+		expect(parseSlashCommand('/plan approve')).toEqual({ kind: 'plan', action: 'approve' });
+		expect(parseSlashCommand('/memory')).toEqual({ kind: 'memory', action: 'list' });
+		expect(parseSlashCommand('/memory add db: Postgres')).toEqual({
+			kind: 'memory',
+			action: 'add',
+			rest: 'db: Postgres',
+		});
+		expect(parseSlashCommand('/memory forget db')).toEqual({
+			kind: 'memory',
+			action: 'forget',
+			rest: 'db',
+		});
+		expect(parseSlashCommand('/memory clear')).toEqual({ kind: 'memory', action: 'clear' });
+		expect(parseSlashCommand('/export')).toEqual({ kind: 'export' });
 		expect(parseSlashCommand('/update')).toEqual({ kind: 'update' });
 		expect(parseSlashCommand('/exit')).toEqual({ kind: 'exit' });
 		expect(parseSlashCommand('/unknown-cmd')).toEqual({

@@ -1,10 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { formatMemoryForPrompt, loadProjectMemory } from '../memory/index.js';
 
 export interface SystemPromptContext {
 	cwd?: string;
 	now?: Date;
+	planMode?: boolean;
 	includeProjectInstructions?: boolean;
+	includeProjectMemory?: boolean;
 	connectedMcpServers?: Array<{ name: string; toolCount: number }>;
 	availableSkills?: Array<{ name: string; description: string }>;
 }
@@ -78,6 +81,27 @@ export function buildSystemPrompt(context: SystemPromptContext = {}): string {
 		sections.push(
 			`Available Skills (call \`load_skill\` with the skill name when relevant to the user's task):\n${lines.join('\n')}`,
 		);
+	}
+
+	if (context.planMode) {
+		sections.push(
+			[
+				'PLAN MODE ACTIVE (STRICTLY READ-ONLY):',
+				'- You MUST NOT edit files, write files, or execute mutating commands.',
+				'- Explore the codebase using read-only tools (`glob`, `grep`, `read`, `web_search`, `web_fetch`, `delegate_research`).',
+				'- Produce a clear, structured implementation plan covering: (1) Goal, (2) Files to modify/create, (3) Step-by-step changes, and (4) Verification/tests.',
+				'- Wait for the user to approve and exit Plan Mode before making any edits.',
+			].join('\n'),
+		);
+	}
+
+	if (context.includeProjectMemory !== false) {
+		const memText = formatMemoryForPrompt(loadProjectMemory(cwd));
+		if (memText !== '') {
+			sections.push(
+				`Persistent Project Memory (saved for this workspace — respect these preferences):\n${memText}`,
+			);
+		}
 	}
 
 	if (context.includeProjectInstructions !== false) {

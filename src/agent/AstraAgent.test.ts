@@ -252,4 +252,43 @@ describe('AstraAgent', () => {
 		expect(output.segments.some((s) => s.type === 'notice' && s.message.includes('not supported'))).toBe(true);
 		expect(streamTextMock).toHaveBeenCalledTimes(2);
 	});
+
+	test('planMode strictly blocks mutating tools while allowing read-only tools', async () => {
+		streamTextMock
+			.mockReturnValueOnce(
+				makeStreamResult({
+					chunks: [],
+					toolCalls: [
+						{ toolCallId: 'r1', toolName: 'read', input: { filePath: 'a.txt' } },
+						{
+							toolCallId: 'w1',
+							toolName: 'write',
+							input: { filePath: 'should-not-exist.txt', content: 'blocked' },
+						},
+					],
+				}),
+			)
+			.mockReturnValueOnce(
+				makeStreamResult({
+					chunks: ['Here is my read-only implementation plan.'],
+					toolCalls: [],
+				}),
+			);
+
+		const agent = new AstraAgent();
+		const output = await agent.run(
+			{ prompt: 'Plan changes to a.txt', conversationHistory: [] },
+			{
+				model: fakeModel,
+				cwd: workdir,
+				planMode: true,
+				onToken: () => {},
+			},
+		);
+
+		expect(existsSync(join(workdir, 'should-not-exist.txt'))).toBe(false);
+		expect(output.segments.some((s) => s.type === 'tool-result' && s.toolName === 'read' && s.output.includes('hello from a'))).toBe(true);
+		expect(output.segments.some((s) => s.type === 'tool-result' && s.toolName === 'write' && s.isError && s.output.includes('Plan Mode is active'))).toBe(true);
+		expect(output.response).toBe('Here is my read-only implementation plan.');
+	});
 });

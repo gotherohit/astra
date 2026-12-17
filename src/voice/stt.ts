@@ -1,4 +1,5 @@
 import { generateText } from 'ai';
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { getVoiceConfig, loadConfig } from '../config/config.js';
 import { loadRegistry } from '../config/registry.js';
 import { resolveApiKey } from '../config/credentials/index.js';
@@ -32,6 +33,26 @@ function extensionForMediaType(mediaType: string): string {
 	return 'webm';
 }
 
+const WHISPER_HALLUCINATIONS = new Set([
+	'thank you',
+	'thanks for watching',
+	'thank you for watching',
+	'you',
+	'bye',
+	'silence',
+]);
+
+const WHISPER_ARTIFACT_RE = /^(\[?(blank_audio|music|applause|laughter|silence)\]?|subtitles by .+|amara\.org|[.\s…!?,-]+)$/i;
+
+export function cleanTranscript(raw: string): string {
+	const t = raw.trim();
+	if (!t) return '';
+	if (WHISPER_ARTIFACT_RE.test(t)) return '';
+	const normalized = t.toLowerCase().replace(/[.!?,…]+$/g, '').trim();
+	if (WHISPER_HALLUCINATIONS.has(normalized)) return '';
+	return t;
+}
+
 async function transcribeWithOpenAICompatible(
 	url: string,
 	apiKey: string,
@@ -43,6 +64,10 @@ async function transcribeWithOpenAICompatible(
 	const blob = new Blob([new Uint8Array(req.audioBuffer)], { type: req.mediaType });
 	form.append('file', blob, `audio.${ext}`);
 	form.append('model', model);
+	form.append(
+		'prompt',
+		'Astra, VS Code, Chrome, terminal, allow once, allow for session, deny, stop.',
+	);
 	if (req.language && req.language.trim() !== '') {
 		form.append('language', req.language.trim());
 	}
@@ -60,13 +85,18 @@ async function transcribeWithOpenAICompatible(
 		throw new Error(`STT HTTP ${res.status}: ${errText.slice(0, 240)}`);
 	}
 	const data = (await res.json()) as { text?: string };
-	return (data.text ?? '').trim();
+	return cleanTranscript(data.text ?? '');
 }
 
-async function transcribeWithGeminiActiveModel(req: TranscribeRequest): Promise<string> {
-	const active = await buildActiveModel();
+async function transcribeWithGemini(
+	req: TranscribeRequest,
+	googleApiKey: string | null,
+): Promise<string> {
+	const model = googleApiKey
+		? createGoogleGenerativeAI({ apiKey: googleApiKey })('gemini-2.5-flash')
+		: (await buildActiveModel()).model;
 	const res = await generateText({
-		model: active.model,
+		model,
 		messages: [
 			{
 				role: 'user',
@@ -95,13 +125,14 @@ export async function getVoiceCapabilities(): Promise<VoiceCapabilities> {
 
 	const openaiKey = await resolveApiKey('openai', registry, config).catch(() => null);
 	const groqKey = await resolveApiKey('groq', registry, config).catch(() => null);
+	const googleKey = await resolveApiKey('google', registry, config).catch(() => null);
 	const activeIsGemini =
 		config.activeProvider === 'google' || config.activeProvider === 'vertex';
 
 	const sttAvailable: string[] = [];
 	if (openaiKey) sttAvailable.push('openai');
 	if (groqKey) sttAvailable.push('groq');
-	if (activeIsGemini) sttAvailable.push('gemini');
+	if (googleKey || activeIsGemini) sttAvailable.push('gemini');
 	sttAvailable.push('browser');
 
 	const ttsAvailable: string[] = [];
@@ -112,7 +143,7 @@ export async function getVoiceCapabilities(): Promise<VoiceCapabilities> {
 		? 'openai'
 		: groqKey
 			? 'groq'
-			: activeIsGemini
+			: googleKey || activeIsGemini
 				? 'gemini'
 				: 'browser';
 	const recommendedTts = openaiKey ? 'openai' : 'system';
@@ -138,6 +169,7 @@ export async function transcribeAudio(req: TranscribeRequest): Promise<Transcrib
 
 	const openaiKey = await resolveApiKey('openai', registry, config).catch(() => null);
 	const groqKey = await resolveApiKey('groq', registry, config).catch(() => null);
+	const googleKey = await resolveApiKey('google', registry, config).catch(() => null);
 	const activeIsGemini =
 		config.activeProvider === 'google' || config.activeProvider === 'vertex';
 
@@ -147,23 +179,20 @@ export async function transcribeAudio(req: TranscribeRequest): Promise<Transcrib
 		if (!openaiKey) {
 			throw new Error('OpenAI API key not configured for STT. Run /config or switch Voice STT provider.');
 		}
-		try {
-			const text = await transcribeWithOpenAICompatible(
-				'https://api.openai.com/v1/audio/transcriptions',
-				openaiKey,
-				'gpt-4o-mini-transcribe',
-				{ ...req, language },
-			);
-			return { text, provider: 'openai' };
-		} catch {
-			const text = await transcribeWithOpenAICompatible(
-				'https://api.openai.com/v1/audio/transcriptions',
-				openaiKey,
-				'whisper-1',
-				{ ...req, language },
-			);
-			return { text, provider: 'openai' };
+		for (const model of ['gpt-4o-transcribe', 'gpt-4o-mini-transcribe', 'whisper-1']) {
+			try {
+				const text = await transcribeWithOpenAICompatible(
+					'https://api.openai.com/v1/audio/transcriptions',
+					openaiKey,
+					model,
+					{ ...req, language },
+				);
+				return { text, provider: `openai/${model}` };
+			} catch {
+				// try next fallback model
+			}
 		}
+		throw new Error('OpenAI transcription failed across all models. Check API key/credits.');
 	}
 
 	if (requested === 'groq' || (requested === 'auto' && groqKey)) {
@@ -173,14 +202,14 @@ export async function transcribeAudio(req: TranscribeRequest): Promise<Transcrib
 		const text = await transcribeWithOpenAICompatible(
 			'https://api.groq.com/openai/v1/audio/transcriptions',
 			groqKey,
-			'whisper-large-v3-turbo',
+			'whisper-large-v3',
 			{ ...req, language },
 		);
-		return { text, provider: 'groq' };
+		return { text, provider: 'groq/whisper-large-v3' };
 	}
 
-	if (requested === 'gemini' || (requested === 'auto' && activeIsGemini)) {
-		const text = await transcribeWithGeminiActiveModel({ ...req, language });
+	if (requested === 'gemini' || (requested === 'auto' && (googleKey || activeIsGemini))) {
+		const text = await transcribeWithGemini({ ...req, language }, googleKey);
 		return { text, provider: 'gemini' };
 	}
 

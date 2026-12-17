@@ -33,6 +33,15 @@ import {
 	type ReasoningEffort,
 } from './config/config.js';
 import { HELP_TEXT, parseSlashCommand } from './commands/index.js';
+import { discoverCustomCommands, expandCustomCommand } from './commands/custom.js';
+import { estimateCostUsd, formatCostUsd } from './agent/cost.js';
+import {
+	clearProjectMemory,
+	deleteProjectMemory,
+	loadProjectMemory,
+	upsertProjectMemory,
+} from './memory/index.js';
+import { saveExportedSession } from './storage/export.js';
 import { checkForUpdate } from './updater/index.js';
 import { appendPromptHistory, loadPromptHistory } from './storage/promptHistory.js';
 import { loadSession, saveSession } from './storage/sessions.js';
@@ -109,6 +118,7 @@ export function App({
 	const [promptHistory, setPromptHistory] = useState<string[]>(() => loadPromptHistory());
 	const [compactedSummary, setCompactedSummary] = useState<string | undefined>(undefined);
 	const [sessionUsage, setSessionUsage] = useState<SessionUsage>(EMPTY_USAGE);
+	const [planMode, setPlanMode] = useState<boolean>(false);
 	const [modelSummary, setModelSummary] = useState<ActiveModelSummary>(() =>
 		getActiveModelSummary(),
 	);
@@ -436,7 +446,13 @@ export function App({
 						startFreshSession();
 						return;
 
-					case 'usage':
+					case 'usage': {
+						const costUsd = estimateCostUsd(
+							modelSummary.modelId,
+							sessionUsage,
+							modelSummary.providerId,
+						);
+						const costText = formatCostUsd(costUsd);
 						appendNotice(
 							trimmed,
 							[
@@ -446,10 +462,13 @@ export function App({
 								`- Input tokens: ${sessionUsage.inputTokens.toLocaleString()}`,
 								`- Output tokens: ${sessionUsage.outputTokens.toLocaleString()}`,
 								`- Total tokens: ${sessionUsage.totalTokens.toLocaleString()}`,
+								...(costText ? [`- Estimated cost: ${costText}`] : []),
+								...(planMode ? ['- Plan mode: ON (read-only)'] : []),
 								...(compactedSummary ? ['- Context: compacted working memory active'] : []),
 							].join('\n'),
 						);
 						return;
+					}
 
 					case 'permissions': {
 						if (cmd.reset) {
@@ -532,6 +551,95 @@ export function App({
 						voiceReturnRef.current = { active: true, autoSpeak: true };
 						setStatus('voice');
 						return;
+
+					case 'plan': {
+						if (cmd.action === 'approve') {
+							setPlanMode(false);
+							displayPrompt = trimmed;
+							promptToSend =
+								'The user approved your plan and exited Plan Mode. Execute the approved plan now step by step.';
+							break;
+						}
+						const next =
+							cmd.action === 'on'
+								? true
+								: cmd.action === 'off'
+									? false
+									: !planMode;
+						setPlanMode(next);
+						appendNotice(
+							trimmed,
+							next
+								? 'Plan Mode ON (read-only) — Astra will inspect and draft a plan without editing files. Run `/plan approve` to execute or `/plan off` to exit.'
+								: 'Plan Mode OFF — Astra can edit files and run commands normally.',
+						);
+						return;
+					}
+
+					case 'memory': {
+						if (cmd.action === 'clear') {
+							const count = clearProjectMemory(cwd);
+							appendNotice(trimmed, `Cleared ${count} project memor${count === 1 ? 'y' : 'ies'}.`);
+							return;
+						}
+						if (cmd.action === 'forget') {
+							const key = (cmd.rest ?? '').trim();
+							if (!key) {
+								appendNotice(trimmed, 'Usage: /memory forget <key>');
+								return;
+							}
+							const removed = deleteProjectMemory(cwd, key);
+							appendNotice(
+								trimmed,
+								removed ? `Deleted project memory "${key}".` : `Memory "${key}" not found.`,
+							);
+							return;
+						}
+						if (cmd.action === 'add') {
+							const raw = (cmd.rest ?? '').trim();
+							const sepIdx = raw.indexOf(':');
+							const key = sepIdx !== -1 ? raw.slice(0, sepIdx).trim() : raw.split(/\s+/)[0] ?? '';
+							const val = sepIdx !== -1 ? raw.slice(sepIdx + 1).trim() : raw.slice(key.length).trim();
+							if (!key || !val) {
+								appendNotice(trimmed, 'Usage: /memory add <key>: <fact or preference>');
+								return;
+							}
+							const saved = upsertProjectMemory(cwd, key, val);
+							appendNotice(trimmed, `Saved project memory "${saved.key}": ${saved.content}`);
+							return;
+						}
+						const entries = loadProjectMemory(cwd);
+						if (entries.length === 0) {
+							appendNotice(
+								trimmed,
+								'No project memories saved for this workspace yet. Use `/memory add <key>: <value>` or tell Astra "remember that ...".',
+							);
+							return;
+						}
+						appendNotice(
+							trimmed,
+							[
+								`Project Memories (${entries.length}):`,
+								...entries.map((e) => `- **${e.key}**: ${e.content}`),
+							].join('\n'),
+						);
+						return;
+					}
+
+					case 'export': {
+						const { filePath } = saveExportedSession({
+							id: sessionId,
+							cwd,
+							createdAt: sessionCreatedAtRef.current,
+							turns: history,
+							compactedSummary,
+							usage: sessionUsage,
+							modelId: modelSummary.modelId,
+							providerId: modelSummary.providerId,
+						});
+						appendNotice(trimmed, `Exported session transcript to \`${filePath}\`.`);
+						return;
+					}
 
 					case 'status': {
 						const connectedMcp = mcpStatuses.filter((s) => s.state === 'connected');
@@ -661,8 +769,16 @@ export function App({
 					}
 
 					case 'unknown': {
-						const skillName = cmd.raw.slice(1).toLowerCase();
-						const matchedSkill = skills.find((s) => s.name === skillName);
+						const cmdName = cmd.raw.slice(1).toLowerCase();
+						const customCmds = discoverCustomCommands(cwd);
+						const matchedCustom = customCmds.find((c) => c.name === cmdName);
+						if (matchedCustom) {
+							displayPrompt = trimmed;
+							activatedSkillNotice = `Ran custom command "/${matchedCustom.name}" (${matchedCustom.scope})`;
+							promptToSend = expandCustomCommand(matchedCustom, cmd.args);
+							break;
+						}
+						const matchedSkill = skills.find((s) => s.name === cmdName);
 						if (matchedSkill) {
 							displayPrompt = trimmed;
 							activatedSkillNotice = `Loaded skill "/${matchedSkill.name}" (${matchedSkill.scope})`;
@@ -784,6 +900,7 @@ export function App({
 						mcp: mcpManager,
 						skills,
 						cwd,
+						planMode,
 						signal: controller.signal,
 						onPermissionRequest: requestPermission,
 						onActivity: setActivity,

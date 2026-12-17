@@ -19,6 +19,7 @@ import {
 	type RawUploadedAttachment,
 } from '../agent/attachments.js';
 import { compactConversation, shouldAutoCompact } from '../agent/context.js';
+import { estimateCostUsd, formatCostUsd } from '../agent/cost.js';
 import { buildProviderOptions } from '../agent/effort.js';
 import { formatAgentError } from '../agent/errors.js';
 import { getWorkspaceGitDiff, getWorkspaceGitDiffDetailed } from '../agent/gitDiff.js';
@@ -66,8 +67,16 @@ import {
 	type McpServerConfig,
 } from '../mcp/config.js';
 import { McpManager } from '../mcp/manager.js';
+import { discoverCustomCommands, expandCustomCommand } from '../commands/custom.js';
+import {
+	clearProjectMemory,
+	deleteProjectMemory,
+	loadProjectMemory,
+	upsertProjectMemory,
+} from '../memory/index.js';
 import { PACKAGE_META } from '../meta.js';
 import { discoverSkills, scaffoldSkill } from '../skills/index.js';
+import { exportSessionToMarkdown } from '../storage/export.js';
 import { appendPromptHistory, loadPromptHistory } from '../storage/promptHistory.js';
 import {
 	deleteSession,
@@ -247,8 +256,10 @@ export async function startAstraWebServer(
 	let isRunning = false;
 	let activeAbort: AbortController | null = null;
 	let pendingPermission: PendingPermission | null = null;
+	let planMode = false;
 	let skills = discoverSkills({ cwd });
-	let workspaceFiles = listWorkspaceFiles(cwd);
+	let customCommands = discoverCustomCommands(cwd);
+	let workspaceFiles: string[] = [];
 	let promptHistory = loadPromptHistory();
 	let updateStatus: UpdateCheckResult | null = null;
 
@@ -275,44 +286,66 @@ export async function startAstraWebServer(
 			timestamp: c.timestamp.toISOString(),
 		}));
 
-	const buildSnapshot = () => ({
-		version: PACKAGE_META.version,
-		packageName: PACKAGE_META.name,
-		platform: process.platform,
-		cwd,
-		model: getActiveModelSummary(),
-		effort: getReasoningEffort(),
-		session: {
-			id: sessionId,
-			createdAt: sessionCreatedAt.toISOString(),
-			turns: history.map(serializeTurn),
-			usage: sessionUsage,
-			compactedSummary: compactedSummary ?? null,
-		},
-		isRunning,
-		pendingPermission: pendingPermission
-			? {
-					id: pendingPermission.id,
-					toolName: pendingPermission.request.toolName,
-					summary: pendingPermission.request.summary,
-					risk: pendingPermission.request.risk,
-				}
-			: null,
-		undoCount: agent.checkpoints.getCount(),
-		checkpoints: serializeCheckpoints(),
-		sessionAllowedTools: agent.permissions.getSessionAllowed(),
-		mcpStatuses: mcp.getStatuses(),
-		skills: skills.map((s) => ({
-			name: s.name,
-			description: s.description,
-			scope: s.scope,
-			filePath: s.filePath,
-		})),
-		sessions: serializeSessions(cwd),
-		workspaceFiles,
-		promptHistory,
-		updateStatus,
-	});
+	const getSessionCost = () => {
+		const summary = getActiveModelSummary();
+		const usd = estimateCostUsd(summary.modelId, sessionUsage, summary.providerId);
+		return {
+			estimatedCostUsd: usd,
+			formattedCost: formatCostUsd(usd),
+		};
+	};
+
+	const buildSnapshot = () => {
+		const cost = getSessionCost();
+		return {
+			version: PACKAGE_META.version,
+			packageName: PACKAGE_META.name,
+			platform: process.platform,
+			cwd,
+			model: getActiveModelSummary(),
+			effort: getReasoningEffort(),
+			planMode,
+			estimatedCostUsd: cost.estimatedCostUsd,
+			formattedCost: cost.formattedCost,
+			session: {
+				id: sessionId,
+				createdAt: sessionCreatedAt.toISOString(),
+				turns: history.map(serializeTurn),
+				usage: sessionUsage,
+				compactedSummary: compactedSummary ?? null,
+			},
+			isRunning,
+			pendingPermission: pendingPermission
+				? {
+						id: pendingPermission.id,
+						toolName: pendingPermission.request.toolName,
+						summary: pendingPermission.request.summary,
+						risk: pendingPermission.request.risk,
+					}
+				: null,
+			undoCount: agent.checkpoints.getCount(),
+			checkpoints: serializeCheckpoints(),
+			sessionAllowedTools: agent.permissions.getSessionAllowed(),
+			mcpStatuses: mcp.getStatuses(),
+			skills: skills.map((s) => ({
+				name: s.name,
+				description: s.description,
+				scope: s.scope,
+				filePath: s.filePath,
+			})),
+			customCommands: customCommands.map((c) => ({
+				name: c.name,
+				description: c.description,
+				scope: c.scope,
+				filePath: c.filePath,
+			})),
+			memories: loadProjectMemory(cwd),
+			sessions: serializeSessions(cwd),
+			workspaceFiles,
+			promptHistory,
+			updateStatus,
+		};
+	};
 
 	const persistCurrentSession = () => {
 		if (!compactedSummary && !history.some((t) => !t.isSystemNotice)) return;
@@ -376,7 +409,7 @@ export async function startAstraWebServer(
 			promptHistory = appendPromptHistory(trimmed, promptHistory);
 		}
 
-		// Handle direct /<skill> invocation identically to TUI
+		// Handle direct /<skill> or custom /<command> invocation identically to TUI
 		let promptToSend = effectiveRaw;
 		let displayPrompt = trimmed || `Attached ${uploadedAttachments.map((a) => a.name).join(', ')}`;
 		if (effectiveRaw.startsWith('/')) {
@@ -390,6 +423,13 @@ export async function startAstraWebServer(
 					`Follow these skill instructions strictly:\n\n${matchedSkill.body}\n\n` +
 					`User request: ${rest || `Run the ${matchedSkill.name} skill for the current workspace.`}`;
 				displayPrompt = effectiveRaw;
+			} else {
+				customCommands = discoverCustomCommands(cwd);
+				const matchedCmd = customCommands.find((c) => `/${c.name.toLowerCase()}` === head);
+				if (matchedCmd) {
+					promptToSend = expandCustomCommand(matchedCmd, rest);
+					displayPrompt = effectiveRaw;
+				}
 			}
 		}
 
@@ -456,6 +496,7 @@ export async function startAstraWebServer(
 					cwd,
 					mcp,
 					skills,
+					planMode,
 					signal: controller.signal,
 					providerOptions: effortCfg.providerOptions,
 					onToken: (delta) => {
@@ -515,9 +556,13 @@ export async function startAstraWebServer(
 			workspaceFiles = listWorkspaceFiles(cwd);
 			persistCurrentSession();
 
+			const cost = getSessionCost();
 			emit('turn-complete', {
 				turn: serializeTurn(turn),
 				usage: sessionUsage,
+				estimatedCostUsd: cost.estimatedCostUsd,
+				formattedCost: cost.formattedCost,
+				memories: loadProjectMemory(cwd),
 				undoCount: agent.checkpoints.getCount(),
 				checkpoints: serializeCheckpoints(),
 				sessions: serializeSessions(cwd),
@@ -696,6 +741,69 @@ export async function startAstraWebServer(
 					agent.permissions.resetSession();
 					emit('state', buildSnapshot());
 					sendJson(res, 200, { ok: true, sessionAllowedTools: [] });
+					return;
+				}
+
+				if (method === 'POST' && pathname === '/api/plan-mode') {
+					const body = await readJsonBody(req);
+					planMode = typeof body['enabled'] === 'boolean' ? body['enabled'] : !planMode;
+					emit('state', buildSnapshot());
+					sendJson(res, 200, { ok: true, planMode });
+					return;
+				}
+
+				if (method === 'GET' && pathname === '/api/memory') {
+					sendJson(res, 200, { memories: loadProjectMemory(cwd) });
+					return;
+				}
+
+				if (method === 'POST' && pathname === '/api/memory') {
+					const body = await readJsonBody(req);
+					const key = typeof body['key'] === 'string' ? body['key'].trim() : '';
+					const content = typeof body['content'] === 'string' ? body['content'].trim() : '';
+					if (!key || !content) {
+						sendJson(res, 400, { error: 'Both key and content are required.' });
+						return;
+					}
+					const saved = upsertProjectMemory(cwd, key, content);
+					emit('state', buildSnapshot());
+					sendJson(res, 200, { ok: true, entry: saved, memories: loadProjectMemory(cwd) });
+					return;
+				}
+
+				if (method === 'DELETE' && pathname === '/api/memory') {
+					const keyParam = url.searchParams.get('key')?.trim() ?? '';
+					if (keyParam) {
+						const removed = deleteProjectMemory(cwd, keyParam);
+						emit('state', buildSnapshot());
+						sendJson(res, 200, { ok: true, removed, memories: loadProjectMemory(cwd) });
+						return;
+					}
+					const count = clearProjectMemory(cwd);
+					emit('state', buildSnapshot());
+					sendJson(res, 200, { ok: true, cleared: count, memories: [] });
+					return;
+				}
+
+				if (method === 'GET' && pathname === '/api/session/export') {
+					const summary = getActiveModelSummary();
+					const markdown = exportSessionToMarkdown({
+						id: sessionId,
+						cwd,
+						createdAt: sessionCreatedAt,
+						turns: history,
+						usage: sessionUsage,
+						compactedSummary,
+						modelId: summary.modelId,
+						providerId: summary.providerId,
+					});
+					const safeId = sessionId.slice(0, 8);
+					res.writeHead(200, {
+						'Content-Type': 'text/markdown; charset=utf-8',
+						'Content-Disposition': `attachment; filename="astra-session-${safeId}.md"`,
+						'Cache-Control': 'no-store',
+					});
+					res.end(markdown);
 					return;
 				}
 
@@ -1209,6 +1317,34 @@ export async function startAstraWebServer(
 
 				if (method === 'POST' && pathname === '/api/voice/config') {
 					const body = await readJsonBody(req);
+					const sttApiKey = typeof body['apiKey'] === 'string' ? body['apiKey'].trim() : '';
+					const keyProvider =
+						body['apiKeyProvider'] === 'groq'
+							? 'groq'
+							: body['apiKeyProvider'] === 'openai'
+								? 'openai'
+								: body['apiKeyProvider'] === 'gemini'
+									? 'google'
+									: null;
+					if (sttApiKey && keyProvider) {
+						const store = createCredentialStore('plain');
+						await store.set(keyProvider, sttApiKey);
+						const cfg = loadConfig();
+						if (!cfg.providers[keyProvider]) {
+							cfg.providers[keyProvider] = {
+								authSelected: 'apiKey',
+								credentialStorage: 'plain',
+								selectedModel:
+									keyProvider === 'groq'
+										? 'llama-3.3-70b-versatile'
+										: keyProvider === 'google'
+											? 'gemini-2.5-flash'
+											: 'gpt-4o-mini',
+								extraAuthConfig: {},
+							};
+							saveConfig(cfg);
+						}
+					}
 					const updated = setVoiceConfig({
 						...(typeof body['sttProvider'] === 'string'
 							? { sttProvider: body['sttProvider'] as ReturnType<typeof getVoiceConfig>['sttProvider'] }
@@ -1306,7 +1442,15 @@ export async function startAstraWebServer(
 		});
 	});
 
-	// Connect MCP servers and check for updates in the background (non-blocking)
+	// Populate @file index, connect MCP servers, and check for updates in the background (non-blocking)
+	const fileScanTimer = setImmediate(() => {
+		try {
+			workspaceFiles = listWorkspaceFiles(cwd);
+			emit('state', buildSnapshot());
+		} catch {
+			// Best-effort workspace file index
+		}
+	});
 	if (!options.skipMcpConnect) {
 		void mcp.connectAll(cwd).then(() => emit('state', buildSnapshot())).catch(() => {});
 	}
@@ -1323,6 +1467,7 @@ export async function startAstraWebServer(
 	const authUrl = `${url}?token=${token}`;
 
 	const close = async () => {
+		clearImmediate(fileScanTimer);
 		if (pendingPermission) {
 			const pending = pendingPermission;
 			pendingPermission = null;

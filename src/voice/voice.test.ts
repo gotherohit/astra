@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stripMarkdownForSpeech } from './tts.js';
+import { cleanTranscript } from './stt.js';
 import { getVoiceConfig, loadConfig, setVoiceConfig } from '../config/config.js';
 import { parseSlashCommand } from '../commands/index.js';
 
@@ -57,5 +58,13 @@ describe('Voice Mode — speech cleanup, config & slash command', () => {
 
 	it('parses /voice slash command', () => {
 		expect(parseSlashCommand('/voice')).toEqual({ kind: 'voice' });
+	});
+
+	it('filters common Whisper silence hallucinations while preserving real speech', () => {
+		expect(cleanTranscript('Thank you.')).toBe('');
+		expect(cleanTranscript('Thanks for watching!')).toBe('');
+		expect(cleanTranscript('[BLANK_AUDIO]')).toBe('');
+		expect(cleanTranscript('Subtitles by Amara.org')).toBe('');
+		expect(cleanTranscript('  Open src/App.tsx and fix the bug  ')).toBe('Open src/App.tsx and fix the bug');
 	});
 });

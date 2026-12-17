@@ -28,6 +28,9 @@ const SLASH_COMMANDS = [
   { cmd: '/config', desc: 'Open Settings → Models' },
   { cmd: '/mcp', desc: 'Open Settings → MCP Connectors' },
   { cmd: '/skills', desc: 'Open Settings → Agent Skills' },
+  { cmd: '/memory', desc: 'Open Settings → Project Memory' },
+  { cmd: '/plan', desc: 'Toggle read-only Plan Mode' },
+  { cmd: '/export', desc: 'Download session transcript as Markdown' },
   { cmd: '/diff', desc: 'Inspect workspace git diff' },
   { cmd: '/undo', desc: 'Revert file edits from the last agent turn' },
   { cmd: '/compact', desc: 'Compact older turns into structured working memory' },
@@ -792,17 +795,38 @@ function renderSnapshot(snap) {
     b.classList.toggle('active', b.dataset.effort === curEffort);
   });
 
-  // Tokens & Undo
+  // Tokens, Cost & Plan Mode
   const tok = snap.session?.usage?.totalTokens || 0;
-  $('tokensLabel').textContent = `${tok.toLocaleString()} tok`;
+  const costText = snap.formattedCost ? ` · ${snap.formattedCost}` : '';
+  $('tokensLabel').textContent = `${tok.toLocaleString()} tok${costText}`;
+  const planBtn = $('planModeBtn');
+  if (planBtn) {
+    planBtn.classList.toggle('active-plan', Boolean(snap.planMode));
+    planBtn.setAttribute('aria-pressed', String(Boolean(snap.planMode)));
+    planBtn.title = snap.planMode
+      ? 'Plan Mode ON (read-only) — click to disable and allow edits'
+      : 'Toggle read-only Plan Mode (review implementation plan before editing)';
+  }
   $('undoBtn').disabled = snap.undoCount === 0 || snap.isRunning;
   $('undoBadge').textContent = String(snap.undoCount);
   $('undoBadge').classList.toggle('hidden', snap.undoCount === 0);
+  $('topbarMoreDot')?.classList.toggle('hidden', snap.undoCount === 0);
 
   // Settings tab badges & General tab status
   const mcpConnected = (snap.mcpStatuses || []).filter((s) => s.state === 'connected').length;
   $('tabMcpCount').textContent = `${mcpConnected}/${(snap.mcpStatuses || []).length}`;
   $('tabSkillsCount').textContent = String((snap.skills || []).length);
+  const memCount = (snap.memories || []).length;
+  if ($('tabMemoryCount')) {
+    $('tabMemoryCount').textContent = String(memCount);
+  }
+  if ($('menuMemoryBadge')) {
+    $('menuMemoryBadge').textContent = String(memCount);
+    $('menuMemoryBadge').classList.toggle('hidden', memCount === 0);
+  }
+  if (state.activeSettingsTab === 'memory') {
+    renderMemoryList(snap.memories || []);
+  }
   const allowed = snap.sessionAllowedTools || [];
   $('sessionPermsLabel').textContent = allowed.length
     ? `Allowed for this session: ${allowed.join(', ')}`
@@ -923,7 +947,7 @@ function setRunningUI(running, isCompacting = false) {
   $('stopBtn').classList.toggle('hidden', !running);
   $('promptInput').disabled = running;
   $('compactBtn').disabled = running;
-  $('compactBtnLabel').textContent = isCompacting ? 'Compacting…' : 'Compact';
+  $('compactBtnLabel').textContent = isCompacting ? 'Compacting…' : 'Compact context';
   $('newSessionBtn').disabled = running;
   $('composerHint').textContent = running
     ? (isCompacting ? 'Compacting conversation… Press Esc to cancel' : 'Press Esc to stop generation')
@@ -1068,6 +1092,9 @@ function connectEvents() {
     if (state.snapshot) {
       state.snapshot.session.turns.push(data.turn);
       state.snapshot.session.usage = data.usage;
+      if (data.estimatedCostUsd !== undefined) state.snapshot.estimatedCostUsd = data.estimatedCostUsd;
+      if (data.formattedCost !== undefined) state.snapshot.formattedCost = data.formattedCost;
+      if (Array.isArray(data.memories)) state.snapshot.memories = data.memories;
       state.snapshot.undoCount = data.undoCount;
       if (data.checkpoints) state.snapshot.checkpoints = data.checkpoints;
       state.snapshot.sessions = data.sessions;
@@ -1127,6 +1154,7 @@ function switchSettingsTab(tab) {
   });
   if (tab === 'mcp') renderMcpList(state.snapshot?.mcpStatuses || []);
   if (tab === 'skills') renderSkillsList(state.snapshot?.skills || []);
+  if (tab === 'memory') renderMemoryList(state.snapshot?.memories || []);
 }
 
 async function openSettingsModal(tab = 'models') {
@@ -1148,6 +1176,7 @@ async function openSettingsModal(tab = 'models') {
     $('skillError').classList.add('hidden');
     renderMcpList(state.snapshot?.mcpStatuses || []);
     renderSkillsList(state.snapshot?.skills || []);
+    renderMemoryList(state.snapshot?.memories || []);
     void loadVoiceSettingsIntoModal();
     switchSettingsTab(tab);
     openModal('settingsModal');
@@ -1378,6 +1407,26 @@ function renderSkillsList(skills) {
   )).join('');
 }
 
+function renderMemoryList(memories) {
+  const list = $('memoryList');
+  if (!list) return;
+  if (!memories || memories.length === 0) {
+    list.innerHTML = '<div style="font-size:13px;color:var(--dim)">No project memories saved yet. Add facts or preferences below, or ask Astra to remember something across sessions.</div>';
+    return;
+  }
+  list.innerHTML = memories.map((m) => (
+    `<div class="list-row">` +
+      `<div class="list-row-info">` +
+        `<div class="list-row-title"><code>${esc(m.key)}</code></div>` +
+        `<div class="list-row-sub">${esc(m.content)}</div>` +
+      `</div>` +
+      `<div class="list-row-actions">` +
+        `<button type="button" class="btn small danger" data-del-memory="${esc(m.key)}">Delete</button>` +
+      `</div>` +
+    `</div>`
+  )).join('');
+}
+
 async function openDiffModal() {
   $('diffStatus').classList.add('hidden');
   $('diffOutput').innerHTML = '<div class="diff-empty">Loading git diff…</div>';
@@ -1428,14 +1477,19 @@ function updateAutocomplete() {
       label: `/${s.name}`,
       desc: `[skill] ${s.description}`,
     }));
+    const customCmdItems = (state.snapshot?.customCommands || []).map((c) => ({
+      insert: `/${c.name} `,
+      label: `/${c.name}`,
+      desc: `[cmd · ${c.scope}] ${c.description}`,
+    }));
     const cmdItems = SLASH_COMMANDS.map((c) => ({
       insert: c.cmd,
       label: c.cmd,
       desc: c.desc,
     }));
-    const matches = [...cmdItems, ...skillItems].filter((x) =>
+    const matches = [...cmdItems, ...customCmdItems, ...skillItems].filter((x) =>
       x.label.slice(1).toLowerCase().includes(q) || x.desc.toLowerCase().includes(q)
-    ).slice(0, 10);
+    ).slice(0, 12);
     if (matches.length > 0) {
       state.popupMode = 'slash';
       state.popupItems = matches;
@@ -1523,6 +1577,14 @@ async function sendPrompt() {
     if (raw === '/config') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('models'); return; }
     if (raw === '/mcp') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('mcp'); return; }
     if (raw === '/skills') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('skills'); return; }
+    if (raw === '/memory') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('memory'); return; }
+    if (raw === '/plan' || raw === '/plan on' || raw === '/plan off' || raw === '/plan approve') {
+      input.value = ''; autoResizeInput(); updateSendEnabled();
+      const target = raw === '/plan on' ? true : (raw === '/plan off' || raw === '/plan approve') ? false : !state.snapshot?.planMode;
+      await handleTogglePlanMode(target);
+      return;
+    }
+    if (raw === '/export') { input.value = ''; autoResizeInput(); updateSendEnabled(); handleExportSession(); return; }
     if (raw === '/voice') { input.value = ''; autoResizeInput(); updateSendEnabled(); toggleHandsFreeVoiceMode(); return; }
     if (raw === '/diff') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openDiffModal(); return; }
     if (raw === '/new' || raw === '/clear') {
@@ -1651,8 +1713,97 @@ $('openSettingsBtn').addEventListener('click', () => { $('sidebar').classList.re
 $('modelPillBtn').addEventListener('click', () => void openSettingsModal('models'));
 $('openDiffBtn').addEventListener('click', () => void openDiffModal());
 $('refreshDiffBtn').addEventListener('click', () => void openDiffModal());
-$('undoBtn').addEventListener('click', () => void handleUndo());
-$('compactBtn').addEventListener('click', () => void handleCompact());
+async function handleTogglePlanMode(enabled) {
+  try {
+    const res = await api('/api/plan-mode', {
+      method: 'POST',
+      body: JSON.stringify(typeof enabled === 'boolean' ? { enabled } : {}),
+    });
+    showToast(
+      res.planMode
+        ? 'Plan Mode ON — Astra is read-only until you approve or toggle off'
+        : 'Plan Mode OFF — edits and commands are allowed again'
+    );
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function handleExportSession() {
+  window.location.href = '/api/session/export';
+  showToast('Exporting session to Markdown…');
+}
+
+function closeTopbarMoreMenu() {
+  const menu = $('topbarMoreMenu');
+  const btn = $('topbarMoreBtn');
+  if (menu) menu.classList.add('hidden');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+$('topbarMoreBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const menu = $('topbarMoreMenu');
+  if (!menu) return;
+  const opening = menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !opening);
+  $('topbarMoreBtn')?.setAttribute('aria-expanded', String(opening));
+});
+
+document.addEventListener('click', (e) => {
+  const wrap = $('topbarMoreBtn')?.closest('.topbar-more-wrap');
+  if (wrap && !wrap.contains(e.target)) {
+    closeTopbarMoreMenu();
+  }
+});
+
+$('undoBtn').addEventListener('click', () => { closeTopbarMoreMenu(); void handleUndo(); });
+$('compactBtn').addEventListener('click', () => { closeTopbarMoreMenu(); void handleCompact(); });
+$('planModeBtn')?.addEventListener('click', () => void handleTogglePlanMode());
+$('exportSessionBtn')?.addEventListener('click', () => { closeTopbarMoreMenu(); handleExportSession(); });
+$('openMemoryMenuBtn')?.addEventListener('click', () => { closeTopbarMoreMenu(); void openSettingsModal('memory'); });
+
+$('memoryAddForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const keyEl = $('memoryKeyInput');
+  const contentEl = $('memoryContentInput');
+  const key = keyEl.value.trim();
+  const content = contentEl.value.trim();
+  if (!key || !content) return;
+  try {
+    await api('/api/memory', {
+      method: 'POST',
+      body: JSON.stringify({ key, content }),
+    });
+    keyEl.value = '';
+    contentEl.value = '';
+    showToast(`Saved memory "${key}"`);
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('memoryClearBtn')?.addEventListener('click', async () => {
+  if (!confirm('Clear all persistent project memories for this workspace?')) return;
+  try {
+    await api('/api/memory', { method: 'DELETE' });
+    showToast('Cleared all project memories');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('memoryList')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-del-memory]');
+  if (!btn) return;
+  const key = btn.dataset.delMemory;
+  try {
+    await api(`/api/memory?key=${encodeURIComponent(key)}`, { method: 'DELETE' });
+    showToast(`Deleted memory "${key}"`);
+  } catch (err) {
+    showToast(err.message);
+  }
+});
 
 // Settings tab switching
 document.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
@@ -2165,6 +2316,20 @@ function setVoiceLiveBar(visible, text = '', mode = '') {
   }
 }
 
+function syncVoiceKeyField() {
+  const provider = $('voiceSttProvider')?.value || 'auto';
+  const wrap = $('voiceApiKeyWrap');
+  const label = $('voiceApiKeyLabel');
+  if (!wrap || !label) return;
+  if (provider === 'groq' || provider === 'openai' || provider === 'gemini') {
+    wrap.classList.remove('hidden');
+    const names = { groq: 'Groq', openai: 'OpenAI', gemini: 'Google Gemini' };
+    label.textContent = `${names[provider]} API Key (optional if already saved)`;
+  } else {
+    wrap.classList.add('hidden');
+  }
+}
+
 async function loadVoiceSettingsIntoModal() {
   try {
     const res = await api('/api/voice/config');
@@ -2175,9 +2340,9 @@ async function loadVoiceSettingsIntoModal() {
     if ($('voiceTtsVoice')) $('voiceTtsVoice').value = voiceState.config.ttsVoice || 'alloy';
     if ($('voiceLanguage')) $('voiceLanguage').value = voiceState.config.language || 'en';
     if ($('voiceAutoSpeak')) $('voiceAutoSpeak').checked = voiceState.config.autoSpeak !== false;
+    syncVoiceKeyField();
     if ($('voiceSttHint') && voiceState.capabilities) {
-      $('voiceSttHint').textContent =
-        `Available STT: ${voiceState.capabilities.sttAvailable.join(', ')} · Recommended: ${voiceState.capabilities.recommendedStt}`;
+      $('voiceSttHint').textContent = `Ready: ${voiceState.capabilities.sttAvailable.join(', ')}`;
     }
   } catch {
     // ignore
@@ -2470,22 +2635,35 @@ $('voiceStopSpeakBtn')?.addEventListener('click', () => {
   stopVoicePlayback();
   setVoiceLiveBar(false);
 });
+$('voiceSttProvider')?.addEventListener('change', () => syncVoiceKeyField());
+
 $('voiceConfigForm')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
+    const sttProvider = $('voiceSttProvider').value;
+    const apiKey = $('voiceApiKey')?.value.trim() || '';
+    const apiKeyProvider =
+      sttProvider === 'groq' || sttProvider === 'openai' || sttProvider === 'gemini'
+        ? sttProvider
+        : undefined;
     const res = await api('/api/voice/config', {
       method: 'POST',
       body: JSON.stringify({
-        sttProvider: $('voiceSttProvider').value,
+        sttProvider,
         ttsProvider: $('voiceTtsProvider').value,
         ttsVoice: $('voiceTtsVoice').value,
         language: $('voiceLanguage').value.trim() || 'en',
         autoSpeak: $('voiceAutoSpeak').checked,
+        ...(apiKey && apiKeyProvider ? { apiKey, apiKeyProvider } : {}),
       }),
     });
+    if ($('voiceApiKey')) $('voiceApiKey').value = '';
     voiceState.config = res.voice;
     voiceState.capabilities = res.capabilities;
-    showToast('Voice settings saved');
+    if ($('voiceSttHint') && voiceState.capabilities) {
+      $('voiceSttHint').textContent = `Ready: ${voiceState.capabilities.sttAvailable.join(', ')}`;
+    }
+    showToast(apiKey && apiKeyProvider ? `Voice settings & ${apiKeyProvider} key saved` : 'Voice settings saved');
   } catch (err) {
     showToast(err.message);
   }

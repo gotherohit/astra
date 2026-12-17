@@ -36,6 +36,7 @@ export interface RunOptions {
 	signal?: AbortSignal;
 	system?: string;
 	maxSteps?: number;
+	planMode?: boolean;
 }
 
 const DEFAULT_MAX_STEPS = 50;
@@ -48,6 +49,29 @@ interface StepResult {
 	toolCalls: ToolCallItem[];
 	usage: LanguageModelUsage;
 	responseMessages: ModelMessage[];
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return promise;
+	if (signal.aborted) {
+		return Promise.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+	}
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () => {
+			reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+		};
+		signal.addEventListener('abort', onAbort, { once: true });
+		promise.then(
+			(val) => {
+				signal.removeEventListener('abort', onAbort);
+				resolve(val);
+			},
+			(err) => {
+				signal.removeEventListener('abort', onAbort);
+				reject(err);
+			},
+		);
+	});
 }
 
 function isAbortError(err: unknown): boolean {
@@ -197,7 +221,12 @@ export class AstraAgent {
 		}));
 		const systemPrompt =
 			options.system ??
-			buildSystemPrompt({ cwd, connectedMcpServers, availableSkills });
+			buildSystemPrompt({
+				cwd,
+				planMode: options.planMode,
+				connectedMcpServers,
+				availableSkills,
+			});
 
 		const messages = buildBoundedMessages(input.conversationHistory, input.prompt, {
 			compactedSummary: input.compactedSummary,
@@ -288,6 +317,13 @@ export class AstraAgent {
 					signal: options.signal,
 					model: options.model,
 					onBeforeFileModify: (absPath) => this.checkpoints.recordBeforeWrite(absPath),
+					onProgress: (detail) => {
+						options.onActivity?.({
+							phase: 'running-tool',
+							toolName: 'subagent',
+							summary: detail,
+						});
+					},
 				};
 				const toolResults = await this.executeToolCalls(
 					step.toolCalls,
@@ -296,6 +332,7 @@ export class AstraAgent {
 					pushEvent,
 					options.onActivity,
 					options.mcp,
+					options.planMode ?? false,
 				);
 
 				messages.push(...step.responseMessages);
@@ -336,6 +373,7 @@ export class AstraAgent {
 		emit: (event: AgentEvent) => void,
 		onActivity?: (activity: AgentActivity) => void,
 		mcp?: McpManager,
+		planMode = false,
 	): Promise<ToolResultPart[]> {
 		const results: ToolResultPart[] = [];
 
@@ -388,8 +426,9 @@ export class AstraAgent {
 					onActivity?.({ phase: 'running-tool', toolName: call.toolName, summary });
 				}
 
-				const outputs = await Promise.all(
-					batch.map((call) => dispatchRich(call.toolName, call.input, ctx)),
+				const outputs = await raceWithAbort(
+					Promise.all(batch.map((call) => dispatchRich(call.toolName, call.input, ctx))),
+					ctx.signal,
 				);
 
 				for (let j = 0; j < batch.length; j++) {
@@ -423,7 +462,11 @@ export class AstraAgent {
 			onActivity?.({ phase: 'running-tool', toolName: call.toolName, summary });
 
 			let rich: RichToolOutput;
-			if (def !== undefined) {
+			if (planMode && (def === undefined || !def.readOnly)) {
+				rich = {
+					text: `Error: Plan Mode is active (read-only). Tool "${call.toolName}" is blocked until the user approves the plan.`,
+				};
+			} else if (def !== undefined) {
 				const auth = await this.permissions.authorize(
 					{
 						toolName: call.toolName,
@@ -438,7 +481,7 @@ export class AstraAgent {
 				if (!auth.allowed) {
 					rich = { text: `Error: ${auth.reason ?? 'Permission denied.'}` };
 				} else {
-					rich = await dispatchRich(call.toolName, call.input, ctx);
+					rich = await raceWithAbort(dispatchRich(call.toolName, call.input, ctx), ctx.signal);
 				}
 			} else if (mcp?.hasTool(call.toolName)) {
 				const auth = await this.permissions.authorize(

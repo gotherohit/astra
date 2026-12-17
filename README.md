@@ -20,11 +20,23 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - `browser` — Persistent Chrome/Edge/Chromium automation via `playwright-core` (`navigate`, `snapshot` with numbered `[e1]` element refs, `click`, `type`, `scroll`, `tabs`, `screenshot` returned directly as multimodal images).
   - `computer` — Cross-platform desktop computer use (`screenshot` with HiDPI coordinate mapping, `click`, `double_click`, `right_click`, `drag`, `type`, `key`, `scroll`, `list_windows`, `focus_window`), strictly gated as high-risk in `PermissionManager`.
   - `load_skill` — Loads full `SKILL.md` instructions on demand.
+  - `project_memory` — Saves, lists, or deletes persistent per-workspace facts and user preferences stored under `~/.astra/memory/`.
   - `delegate_research` — Runs an isolated read-only research subagent (up to 10 steps) so large codebase investigations don't bloat the main context window.
+  - `delegate_task` — Fans out 1–5 independent read-only analysis/research workers concurrently (`Promise.all`) with strict workspace boundary enforcement and optional web access.
+- **Plan Mode (`/plan` & Web Studio Toggle)**
+  - Toggle read-only **Plan Mode** (`/plan [on|off|approve]` in CLI or the **Plan** button in Web Studio) so Astra inspects code and proposes a step-by-step plan before any mutating tool (`write`, `edit`, `bash`, `browser`, `computer`) is allowed to execute.
+- **Persistent Project Memory (`/memory` & `Settings → Memory`)**
+  - Cross-session per-workspace memory stored outside git in `~/.astra/memory/<workspace-hash>.json` and auto-injected into every turn's system prompt.
+- **Custom Slash Commands & Post-Edit Hooks**
+  - Drop Markdown prompt templates in `<workspace>/.astra/commands/<name>.md` or `~/.astra/commands/<name>.md` (with `$ARGUMENTS` and `$1`/`$2` expansion) to add reusable `/commands`.
+  - Configure `<workspace>/.astra/hooks.json` (`postEdit` / `postWrite` glob rules) to run formatters, typecheckers, or linters automatically after file changes and feed output back to Astra.
+- **Live Cost Estimator (`$`) & Markdown Session Export (`/export`)**
+  - Tracks estimated USD spend per model in `/usage` and the Web Studio topbar alongside token count.
+  - Export any session (including tool call traces and compacted working memory) to Markdown via `/export` in CLI or the **Export** button in Web Studio.
 - **Voice Mode (CLI + Web Studio)**
   - **Web Studio (`astra ui`):** Push-to-talk mic button + hands-free continuous Voice Mode toggle in the composer, live voice status bar with interrupt/barge-in, and `Settings → Voice` configuration.
   - **CLI (`astra voice` or `/voice`):** Interactive push-to-talk terminal panel (`Space` to record/stop, `t` to toggle spoken replies, `Esc` to exit) with zero-install OS audio capture & TTS on Windows/macOS/Linux.
-  - **Pluggable STT & TTS (`~/.astra/config.json`):** Auto-detects OpenAI (`gpt-4o-mini-transcribe` / `gpt-4o-mini-tts`), Groq Whisper, active Gemini/Vertex native audio, browser Web Speech API, and offline OS-native TTS (`System.Speech` / `say` / `espeak-ng`).
+  - **Pluggable STT & TTS (`~/.astra/config.json`):** Single-dropdown `Settings → Voice` with contextual API key input (Groq `whisper-large-v3`, OpenAI `gpt-4o-transcribe` / `gpt-4o-mini-tts`, Google Gemini audio, or browser Web Speech API), hallucination filtering, and offline OS-native TTS (`System.Speech` / `say` / `espeak-ng`).
 - **MCP Servers & Connectors (Local stdio + HTTP/HTTPS)**
   - Supports **local stdio MCP servers** (`command`, `args`, `env`, `cwd`) and **local/remote HTTP & HTTPS MCP connectors** (modern Streamable HTTP with automatic SSE fallback + Bearer/`${ENV_VAR}` headers).
   - Standard `mcpServers` JSON format in `~/.astra/mcp.json` (global) and `<workspace>/.astra/mcp.json` (project-scoped overrides).

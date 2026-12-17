@@ -11,14 +11,18 @@ import { webFetchTool } from './webFetch.js';
 import { webSearchTool } from './webSearch.js';
 import { loadSkillTool } from './loadSkill.js';
 import { delegateResearchTool } from './delegateResearch.js';
+import { delegateTaskTool } from './delegateTask.js';
+import { memoryTool } from './memory.js';
 import { browserTool } from './browser.js';
 import { computerTool } from './computer.js';
+import { formatHookResults, runPostFileHooks } from '../../hooks/index.js';
 
 export interface ToolContext {
 	cwd: string;
 	signal?: AbortSignal;
 	model?: LanguageModel;
 	onBeforeFileModify?: (absPath: string) => void;
+	onProgress?: (detail: string) => void;
 }
 
 export interface RichToolOutput {
@@ -57,6 +61,8 @@ export const toolRegistry: Record<string, AstraTool<any>> = {
 	[webSearchTool.name]: webSearchTool,
 	[loadSkillTool.name]: loadSkillTool,
 	[delegateResearchTool.name]: delegateResearchTool,
+	[delegateTaskTool.name]: delegateTaskTool,
+	[memoryTool.name]: memoryTool,
 	[browserTool.name]: browserTool,
 	[computerTool.name]: computerTool,
 };
@@ -116,7 +122,25 @@ export async function dispatchRich(
 	}
 
 	try {
-		return normalizeToolOutput(await t.run(parsed.data, ctx));
+		const res = normalizeToolOutput(await t.run(parsed.data, ctx));
+		if (
+			(name === 'edit' || name === 'write') &&
+			!res.text.startsWith('Error:') &&
+			typeof parsed.data === 'object' &&
+			parsed.data !== null &&
+			typeof (parsed.data as Record<string, unknown>).filePath === 'string'
+		) {
+			const filePath = (parsed.data as Record<string, unknown>).filePath as string;
+			const hookEvent = name === 'edit' ? 'postEdit' : 'postWrite';
+			const hookResults = await runPostFileHooks(hookEvent, filePath, ctx.cwd, {
+				signal: ctx.signal,
+			});
+			const suffix = formatHookResults(hookResults);
+			if (suffix) {
+				return { ...res, text: `${res.text}${suffix}` };
+			}
+		}
+		return res;
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		return { text: `Error while running "${name}": ${message}` };

@@ -150,4 +150,80 @@ describe('Astra Web UI server security & API', () => {
 		});
 		expect(badBinaryUpload.status).toBe(400);
 	});
+
+	test('supports Plan Mode toggle, Project Memory CRUD, and Markdown session export endpoints', async () => {
+		const { mkdtempSync, rmSync } = await import('node:fs');
+		const { join } = await import('node:path');
+		const { tmpdir } = await import('node:os');
+		const { clearProjectMemory } = await import('../memory/index.js');
+		const tmpCwd = mkdtempSync(join(tmpdir(), 'astra-web-v14-'));
+		try {
+			handle = await startAstraWebServer({
+				cwd: tmpCwd,
+				skipMcpConnect: true,
+				skipUpdateCheck: true,
+			});
+			const headers = {
+				Authorization: `Bearer ${handle.token}`,
+				'Content-Type': 'application/json',
+			};
+
+			// Toggle Plan Mode ON then OFF
+			const planOn = await fetch(`${handle.url}api/plan-mode`, {
+				method: 'POST',
+				headers,
+				body: JSON.stringify({ enabled: true }),
+			});
+			expect(planOn.status).toBe(200);
+			expect(((await planOn.json()) as { planMode: boolean }).planMode).toBe(true);
+
+			const planOff = await fetch(`${handle.url}api/plan-mode`, {
+				method: 'POST',
+				headers,
+				body: JSON.stringify({ enabled: false }),
+			});
+			expect(planOff.status).toBe(200);
+			expect(((await planOff.json()) as { planMode: boolean }).planMode).toBe(false);
+
+			// Project Memory CRUD
+			const badMem = await fetch(`${handle.url}api/memory`, {
+				method: 'POST',
+				headers,
+				body: JSON.stringify({ key: '', content: '' }),
+			});
+			expect(badMem.status).toBe(400);
+
+			const addMem = await fetch(`${handle.url}api/memory`, {
+				method: 'POST',
+				headers,
+				body: JSON.stringify({ key: 'lint', content: 'Run npm run lint' }),
+			});
+			expect(addMem.status).toBe(200);
+
+			const listMem = await fetch(`${handle.url}api/memory`, { headers });
+			expect(listMem.status).toBe(200);
+			const listData = (await listMem.json()) as { memories: Array<{ key: string; content: string }> };
+			expect(listData.memories.some((m) => m.key === 'lint' && m.content === 'Run npm run lint')).toBe(true);
+
+			const delMem = await fetch(`${handle.url}api/memory?key=lint`, {
+				method: 'DELETE',
+				headers,
+			});
+			expect(delMem.status).toBe(200);
+			const delData = (await delMem.json()) as { removed: boolean; memories: unknown[] };
+			expect(delData.removed).toBe(true);
+			expect(delData.memories).toHaveLength(0);
+
+			// Export Markdown
+			const expRes = await fetch(`${handle.url}api/session/export`, { headers });
+			expect(expRes.status).toBe(200);
+			expect(expRes.headers.get('content-type')).toContain('text/markdown');
+			const md = await expRes.text();
+			expect(md).toContain('# Astra Session Export');
+			expect(md).toContain(tmpCwd);
+		} finally {
+			clearProjectMemory(tmpCwd);
+			rmSync(tmpCwd, { recursive: true, force: true });
+		}
+	});
 });

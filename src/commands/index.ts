@@ -15,6 +15,9 @@ export type SlashCommand =
 	| { kind: 'diff' }
 	| { kind: 'steps' }
 	| { kind: 'voice' }
+	| { kind: 'plan'; action?: 'toggle' | 'on' | 'off' | 'approve' }
+	| { kind: 'memory'; action: 'list' | 'add' | 'forget' | 'clear'; rest?: string }
+	| { kind: 'export' }
 	| { kind: 'status' }
 	| { kind: 'usage' }
 	| { kind: 'permissions'; reset: boolean }
@@ -101,6 +104,24 @@ export const COMMAND_CATALOG: readonly SlashSuggestion[] = [
 		command: '/voice',
 		usage: '/voice',
 		description: 'Enter interactive push-to-talk Voice Mode (STT + spoken replies)',
+		kind: 'command',
+	},
+	{
+		command: '/plan',
+		usage: '/plan [on|off|approve]',
+		description: 'Toggle read-only Plan Mode (review plan before editing files)',
+		kind: 'command',
+	},
+	{
+		command: '/memory',
+		usage: '/memory [list|add <k>: <v>|forget <k>|clear]',
+		description: 'View or manage persistent project memory (~/.astra/memory/)',
+		kind: 'command',
+	},
+	{
+		command: '/export',
+		usage: '/export',
+		description: 'Export current session transcript to a Markdown file',
 		kind: 'command',
 	},
 	{
@@ -241,6 +262,29 @@ export function parseSlashCommand(input: string): SlashCommand | null {
 			return { kind: 'steps' };
 		case '/voice':
 			return { kind: 'voice' };
+		case '/plan': {
+			const sub = rest.toLowerCase();
+			if (sub === 'on') return { kind: 'plan', action: 'on' };
+			if (sub === 'off') return { kind: 'plan', action: 'off' };
+			if (sub === 'approve' || sub === 'execute' || sub === 'go') {
+				return { kind: 'plan', action: 'approve' };
+			}
+			return { kind: 'plan', action: 'toggle' };
+		}
+		case '/memory':
+		case '/mem': {
+			const subParts = rest.split(/\s+/).filter(Boolean);
+			const sub = (subParts[0] ?? '').toLowerCase();
+			const remainder = rest.slice((subParts[0] ?? '').length).trim();
+			if (sub === 'add' || sub === 'save') return { kind: 'memory', action: 'add', rest: remainder };
+			if (sub === 'forget' || sub === 'delete' || sub === 'rm') {
+				return { kind: 'memory', action: 'forget', rest: remainder };
+			}
+			if (sub === 'clear') return { kind: 'memory', action: 'clear' };
+			return { kind: 'memory', action: 'list' };
+		}
+		case '/export':
+			return { kind: 'export' };
 		case '/status':
 			return { kind: 'status' };
 		case '/usage':

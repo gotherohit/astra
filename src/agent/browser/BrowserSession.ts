@@ -33,8 +33,8 @@ export interface BrowserScreenshotResult {
 
 const DEFAULT_VIEWPORT = { width: 1280, height: 800 };
 const DEFAULT_TIMEOUT_MS = 15_000;
-const MAX_ELEMENTS = 100;
-const MAX_TEXT_EXCERPT = 3_500;
+const MAX_ELEMENTS = 50;
+const MAX_TEXT_EXCERPT = 2_200;
 
 /**
  * Validates that a browser navigation URL is safe (http/https only, blocks

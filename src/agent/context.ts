@@ -14,6 +14,25 @@ export function estimateTokens(text: string): number {
 }
 
 /**
+ * Builds a concise one-line summary of tools executed in a prior turn so
+ * subsequent turns always know which pages, files, or commands actually ran.
+ */
+export function summarizeTurnTools(turn: ConversationTurn): string {
+	if (!turn.segments || turn.segments.length === 0) return '';
+	const calls: string[] = [];
+	for (const seg of turn.segments) {
+		if (seg.type === 'tool-call') {
+			const sum = (seg.summary ?? '').replace(/\s+/g, ' ').trim().slice(0, 70);
+			calls.push(sum ? `${seg.toolName}(${sum})` : seg.toolName);
+		}
+	}
+	if (calls.length === 0) return '';
+	const joined = calls.slice(0, 8).join(', ');
+	const extra = calls.length > 8 ? ` +${calls.length - 8} more` : '';
+	return `[Verified tools executed in this turn: ${joined}${extra}]`;
+}
+
+/**
  * Truncates oversized tool output before sending it back to the LLM.
  * Keeps both the beginning and end so trailing errors/summaries are preserved.
  */
@@ -135,7 +154,11 @@ export function buildBoundedMessages(
 
 	for (const turn of selectedTurns) {
 		messages.push({ role: 'user', content: turn.userPrompt });
-		messages.push({ role: 'assistant', content: turn.agentResponse });
+		const toolHeader = summarizeTurnTools(turn);
+		messages.push({
+			role: 'assistant',
+			content: toolHeader ? `${toolHeader}\n\n${turn.agentResponse}` : turn.agentResponse,
+		});
 	}
 
 	const attachments = options.attachments ?? [];
