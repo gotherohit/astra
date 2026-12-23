@@ -18,22 +18,36 @@ import {
 	toAttachmentSummary,
 	type RawUploadedAttachment,
 } from '../agent/attachments.js';
-import { compactConversation, shouldAutoCompact } from '../agent/context.js';
-import { estimateCostUsd, formatCostUsd } from '../agent/cost.js';
-import { buildProviderOptions } from '../agent/effort.js';
+import {
+	autoCompactThresholdChars,
+	compactConversation,
+	shouldAutoCompact,
+} from '../agent/context.js';
+import { formatCostUsd } from '../agent/cost.js';
 import { formatAgentError } from '../agent/errors.js';
 import { getWorkspaceGitDiff, getWorkspaceGitDiffDetailed } from '../agent/gitDiff.js';
 import { expandFileMentions, listWorkspaceFiles } from '../agent/mentions.js';
-import { buildActiveModel, getActiveModelSummary } from '../agent/model.js';
+import { buildActiveModel, getActiveModelSummary, getRunSettings } from '../agent/model.js';
+import { backgroundProcesses } from '../agent/processes.js';
+import { getSandboxSupport } from '../agent/sandbox.js';
+import {
+	addToSessionUsage,
+	createTurn,
+	EMPTY_USAGE,
+	getSessionCostUsd,
+	recoverPartialOutput,
+} from '../agent/turns.js';
+import { stopLanguageServers } from '../lsp/index.js';
+import { COMMAND_CATALOG, HELP_TEXT } from '../commands/index.js';
+import { isSharedCommand, runSharedCommand, type SharedCommandName } from '../commands/shared.js';
 import type { PermissionDecision, PermissionRequest } from '../agent/permissions.js';
 import {
-	getAvailableModels,
+	CustomApiSchema,
 	getReasoningEffort,
 	getVoiceConfig,
 	loadConfig,
 	ReasoningEffortSchema,
 	saveConfig,
-	setProviderModel,
 	setReasoningEffort,
 	setVoiceConfig,
 } from '../config/config.js';
@@ -44,15 +58,25 @@ import {
 	synthesizeSpeechBuffer,
 	transcribeAudio,
 } from '../voice/index.js';
-import { createCredentialStore } from '../config/credentials/index.js';
+import { refreshCatalog } from '../config/catalog.js';
+import { getCredentialStorage, getCredentialStore } from '../config/credentials/index.js';
 import {
-	fetchOpenAICompatibleModels,
-	loadRegistry,
-} from '../config/registry.js';
+	formatModelList,
+	removeCustomProvider,
+	saveCustomProvider,
+	testCustomProvider,
+	type CustomProviderInput,
+} from '../config/customProviders.js';
 import {
-	DEFAULT_VERTEX_LOCATION,
+	getProviderKey,
+	listModelChoices,
+	saveProviderSelection,
+	switchModel,
+} from '../config/models.js';
+import { discoverModels, listProviderModels, loadRegistry } from '../config/registry.js';
+import { getProjectTrust, isLspEnabled, trustProject } from '../config/trust.js';
+import {
 	inspectGoogleAdc,
-	isValidVertexLocation,
 	resolveVertexSettings,
 	VERTEX_LOCATION_PRESETS,
 } from '../config/vertex.js';
@@ -77,7 +101,13 @@ import {
 import { PACKAGE_META } from '../meta.js';
 import { discoverSkills, scaffoldSkill } from '../skills/index.js';
 import { exportSessionToMarkdown } from '../storage/export.js';
-import { appendPromptHistory, loadPromptHistory } from '../storage/promptHistory.js';
+import { getNoticeStyle } from '../agent/notices.js';
+import {
+	appendPromptHistory,
+	loadPromptHistory,
+	orderForRecall,
+	promptsOfSession,
+} from '../storage/promptHistory.js';
 import {
 	deleteSession,
 	listSessions,
@@ -98,13 +128,6 @@ const MIME_TYPES: Record<string, string> = {
 	'.svg': 'image/svg+xml',
 	'.png': 'image/png',
 	'.ico': 'image/x-icon',
-};
-
-const EMPTY_USAGE: SessionUsage = {
-	inputTokens: 0,
-	outputTokens: 0,
-	totalTokens: 0,
-	turns: 0,
 };
 
 function safeEqual(a: string, b: string): boolean {
@@ -158,6 +181,23 @@ async function readJsonBody(
 		throw new Error('Expected JSON object body.');
 	}
 	return parsed as Record<string, unknown>;
+}
+
+const asText = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+
+function parseProviderInput(body: Record<string, unknown>): CustomProviderInput | null {
+	const api = CustomApiSchema.safeParse(body['api']);
+	if (!api.success) return null;
+	return {
+		...(asText(body['id']) ? { id: asText(body['id']) } : {}),
+		name: asText(body['name']),
+		baseUrl: asText(body['baseUrl']),
+		api: api.data,
+		requiresApiKey: body['requiresApiKey'] !== false,
+		envVar: asText(body['envVar']),
+		apiKey: asText(body['apiKey']),
+		models: asText(body['models']),
+	};
 }
 
 export function resolveWebPublicDir(): string {
@@ -222,8 +262,11 @@ function serializeTurn(t: ConversationTurn) {
 		attachments: t.attachments ?? [],
 		usage: t.usage,
 		durationMs: t.durationMs,
+		modelRef: t.modelRef ?? null,
+		costUsd: t.costUsd ?? null,
 		timestamp: t.timestamp.toISOString(),
 		isSystemNotice: Boolean(t.isSystemNotice),
+		noticeStyle: getNoticeStyle(t),
 	};
 }
 
@@ -261,6 +304,11 @@ export async function startAstraWebServer(
 	let customCommands = discoverCustomCommands(cwd);
 	let workspaceFiles: string[] = [];
 	let promptHistory = loadPromptHistory();
+	let sessionPrompts: string[] = [];
+	const rememberPrompt = (prompt: string) => {
+		promptHistory = appendPromptHistory(prompt, promptHistory);
+		sessionPrompts.push(prompt);
+	};
 	let updateStatus: UpdateCheckResult | null = null;
 
 	const sseClients = new Set<ServerResponse>();
@@ -288,10 +336,22 @@ export async function startAstraWebServer(
 
 	const getSessionCost = () => {
 		const summary = getActiveModelSummary();
-		const usd = estimateCostUsd(summary.modelId, sessionUsage, summary.providerId);
+		const usd = getSessionCostUsd(sessionUsage, summary);
 		return {
 			estimatedCostUsd: usd,
 			formattedCost: formatCostUsd(usd),
+		};
+	};
+
+	const getSafetyState = () => {
+		const config = loadConfig();
+		return {
+			sandbox: config.sandbox ?? 'off',
+			sandboxSupport: getSandboxSupport(),
+			permissionRules: config.permissions ?? [],
+			lsp: isLspEnabled(cwd),
+			keyStorage: config.keyStorage ?? 'plain',
+			processes: backgroundProcesses.list(),
 		};
 	};
 
@@ -321,11 +381,16 @@ export async function startAstraWebServer(
 						toolName: pendingPermission.request.toolName,
 						summary: pendingPermission.request.summary,
 						risk: pendingPermission.request.risk,
+						reason: pendingPermission.request.reason,
+						sessionScope: pendingPermission.request.sessionScope ?? null,
 					}
 				: null,
 			undoCount: agent.checkpoints.getCount(),
 			checkpoints: serializeCheckpoints(),
 			sessionAllowedTools: agent.permissions.getSessionAllowed(),
+			commands: COMMAND_CATALOG,
+			trust: getProjectTrust(cwd),
+			safety: getSafetyState(),
 			mcpStatuses: mcp.getStatuses(),
 			skills: skills.map((s) => ({
 				name: s.name,
@@ -342,7 +407,7 @@ export async function startAstraWebServer(
 			memories: loadProjectMemory(cwd),
 			sessions: serializeSessions(cwd),
 			workspaceFiles,
-			promptHistory,
+			promptHistory: orderForRecall(promptHistory, sessionPrompts),
 			updateStatus,
 		};
 	};
@@ -363,6 +428,7 @@ export async function startAstraWebServer(
 		sessionId = randomUUID();
 		sessionCreatedAt = new Date();
 		history = [];
+		sessionPrompts = [];
 		sessionUsage = { ...EMPTY_USAGE };
 		compactedSummary = undefined;
 		agent.checkpoints.clear();
@@ -387,6 +453,22 @@ export async function startAstraWebServer(
 		});
 	};
 
+	const runCommand = async (name: SharedCommandName, args: string) => {
+		const result = await runSharedCommand(name, args, {
+			cwd,
+			permissions: agent.permissions,
+			usage: sessionUsage,
+			sessionId,
+			planMode,
+			hasSummary: compactedSummary !== undefined,
+			undoCount: agent.checkpoints.getCount(),
+			mcpStatuses: mcp.getStatuses(),
+			skillCount: skills.length,
+		});
+		if (result.reloadMcp) await mcp.connectAll(cwd);
+		return result;
+	};
+
 	const requestWebPermission = (req: PermissionRequest): Promise<PermissionDecision> => {
 		return new Promise<PermissionDecision>((resolveDecision) => {
 			const id = randomUUID();
@@ -396,6 +478,8 @@ export async function startAstraWebServer(
 				toolName: req.toolName,
 				summary: req.summary,
 				risk: req.risk,
+				reason: req.reason,
+				sessionScope: req.sessionScope ?? null,
 			});
 		});
 	};
@@ -406,7 +490,7 @@ export async function startAstraWebServer(
 
 		const effectiveRaw = trimmed || 'Inspect the attached file(s) and explain what you see.';
 		if (trimmed !== '') {
-			promptHistory = appendPromptHistory(trimmed, promptHistory);
+			rememberPrompt(trimmed);
 		}
 
 		// Handle direct /<skill> or custom /<command> invocation identically to TUI
@@ -449,7 +533,6 @@ export async function startAstraWebServer(
 		isRunning = true;
 		const controller = new AbortController();
 		activeAbort = controller;
-		const startedAt = Date.now();
 		emit('run-start', {
 			prompt: displayPrompt,
 			attachedFiles: [
@@ -462,21 +545,23 @@ export async function startAstraWebServer(
 
 		try {
 			const active = await buildActiveModel();
-			const currentEffort = getReasoningEffort();
-			const effortCfg = buildProviderOptions(active.sdkAdapter, currentEffort);
+			const runSettings = getRunSettings(active, getReasoningEffort());
 
 			// Auto-compact before overflowing context budget
-			if (shouldAutoCompact(history)) {
+			if (shouldAutoCompact(history, autoCompactThresholdChars(active.contextWindow))) {
 				emit('activity', { phase: 'connecting', step: 0, detail: 'Auto-compacting context…' });
 				try {
-					const lowEffort = buildProviderOptions(active.sdkAdapter, 'low');
+					const settings = getRunSettings(active, 'low');
 					const compacted = await compactConversation(history, active.model, {
 						existingSummary: compactedSummary,
-						providerOptions: lowEffort.providerOptions,
+						providerOptions: settings.providerOptions,
+						contextWindow: settings.contextWindow,
+						maxOutputTokens: settings.maxOutputTokens,
 						signal: controller.signal,
 					});
 					compactedSummary = compacted.summary;
 					history = compacted.keptTurns;
+					sessionUsage = addToSessionUsage(sessionUsage, compacted.usage, active, 0);
 				} catch {
 					// Proceed with bounded sliding window if auto-compact fails
 				}
@@ -484,7 +569,8 @@ export async function startAstraWebServer(
 
 			const prevCkptCount = agent.checkpoints.getCount();
 			const runSegments: Segment[] = [];
-			const output = await agent.run(
+			const output = await agent
+				.run(
 				{
 					prompt: promptToSend,
 					conversationHistory: history,
@@ -492,13 +578,12 @@ export async function startAstraWebServer(
 					attachments: allAttachments.length > 0 ? allAttachments : undefined,
 				},
 				{
-					model: active.model,
+					...runSettings,
 					cwd,
 					mcp,
 					skills,
 					planMode,
 					signal: controller.signal,
-					providerOptions: effortCfg.providerOptions,
 					onToken: (delta) => {
 						emit('token', { delta });
 					},
@@ -529,30 +614,31 @@ export async function startAstraWebServer(
 					},
 					onPermissionRequest: requestWebPermission,
 				},
-			);
+				)
+				.catch((err: unknown) => {
+					const partial = recoverPartialOutput(err);
+					if (!partial) throw err;
+					emit('run-error', { message: formatAgentError(err) });
+					return partial;
+				});
 
-			const turn: ConversationTurn = {
-				id: randomUUID(),
-				userPrompt: displayPrompt,
-				agentResponse: output.response,
-				segments: output.segments.length > 0 ? output.segments : runSegments,
-				...(attachmentSummaries.length > 0 ? { attachments: attachmentSummaries } : {}),
-				usage: output.usage,
-				durationMs: Date.now() - startedAt,
-				timestamp: new Date(),
-			};
+			const turn = createTurn(
+				{ ...output, segments: output.segments.length > 0 ? output.segments : runSegments },
+				active,
+				{ userPrompt: displayPrompt, attachments: attachmentSummaries },
+			);
 
 			if (agent.checkpoints.getCount() > prevCkptCount) {
 				agent.checkpoints.tagLatestTurn(turn.id);
 			}
 
+			if (output.compactedSummary !== undefined) {
+				// The run summarized everything before it, so earlier turns are covered.
+				compactedSummary = output.compactedSummary;
+				history = [];
+			}
 			history = [...history, turn];
-			sessionUsage = {
-				inputTokens: sessionUsage.inputTokens + (output.usage?.inputTokens ?? 0),
-				outputTokens: sessionUsage.outputTokens + (output.usage?.outputTokens ?? 0),
-				totalTokens: sessionUsage.totalTokens + (output.usage?.totalTokens ?? 0),
-				turns: sessionUsage.turns + 1,
-			};
+			sessionUsage = addToSessionUsage(sessionUsage, output.usage, active, 1);
 			workspaceFiles = listWorkspaceFiles(cwd);
 			persistCurrentSession();
 
@@ -567,8 +653,11 @@ export async function startAstraWebServer(
 				checkpoints: serializeCheckpoints(),
 				sessions: serializeSessions(cwd),
 				workspaceFiles,
+				safety: getSafetyState(),
 				compactedSummary: compactedSummary ?? null,
 			});
+			// Earlier turns were folded into the summary, so the page must redraw the list.
+			if (output.compactedSummary !== undefined) emit('state', buildSnapshot());
 		} catch (err) {
 			const msg = formatAgentError(err);
 			appendNotice(displayPrompt, `⚠ ${msg}`);
@@ -834,23 +923,20 @@ export async function startAstraWebServer(
 				if (method === 'GET' && pathname === '/api/config') {
 					const reg = await loadRegistry();
 					const cfg = loadConfig();
-					const store = createCredentialStore('plain');
 					const adc = inspectGoogleAdc();
 
 					const providers: Record<string, unknown> = {};
 					for (const [pid, info] of Object.entries(reg.providers)) {
 						const pc = cfg.providers[pid];
-						let models = getAvailableModels(info.models, pc);
-						if (
-							info.sdkAdapter === 'openai-compatible' &&
-							info.baseUrl &&
-							!info.requiresApiKey
-						) {
-							const discovered = await fetchOpenAICompatibleModels(info.baseUrl);
-							models = [...new Set([...discovered, ...models])];
-						}
+						const isKeyless = info.sdkAdapter === 'openai-compatible' && !info.requiresApiKey;
+						const discovered =
+							info.custom || isKeyless
+								? (await discoverModels(info, await getProviderKey(pid, info, cfg), 2500)).models
+								: [];
+						const models = listProviderModels(pid, info, pc, discovered);
+						const custom = cfg.customProviders?.[pid];
 						const hasStoredKey = info.requiresApiKey
-							? (await store.get(pid)) !== null
+							? (await getCredentialStore(pid, cfg).get(pid)) !== null
 							: false;
 						const envPresent = info.envVar !== '' && Boolean(process.env[info.envVar]);
 						const vertexCfg =
@@ -866,6 +952,21 @@ export async function startAstraWebServer(
 							envVar: info.envVar,
 							envPresent,
 							hasStoredKey,
+							keyStorage: getCredentialStorage(pid, cfg),
+							baseUrl: pc?.baseUrl ?? '',
+							isCustom: info.custom === true,
+							...(custom
+								? {
+										custom: {
+											name: custom.name,
+											baseUrl: custom.baseUrl,
+											api: custom.api,
+											requiresApiKey: custom.requiresApiKey,
+											envVar: custom.envVar,
+											models: formatModelList(custom.models),
+										},
+									}
+								: {}),
 							models,
 							selectedModel: pc?.selectedModel ?? models[0] ?? '',
 							...(vertexCfg
@@ -889,87 +990,122 @@ export async function startAstraWebServer(
 
 				if (method === 'POST' && pathname === '/api/config') {
 					const body = await readJsonBody(req);
-					const reg = await loadRegistry();
-					const providerId =
-						typeof body['providerId'] === 'string' ? body['providerId'].trim() : '';
-					const modelId =
-						typeof body['modelId'] === 'string' ? body['modelId'].trim() : '';
-					const saveAsCustom = Boolean(body['saveAsCustom']);
-					const prov = reg.providers[providerId];
-					if (!prov) {
-						sendJson(res, 400, { error: `Unknown provider "${providerId}".` });
+					const saved = await saveProviderSelection({
+						providerId: asText(body['providerId']),
+						modelId: asText(body['modelId']),
+						saveAsCustom: Boolean(body['saveAsCustom']),
+						apiKey: asText(body['apiKey']),
+						...(typeof body['baseUrl'] === 'string' ? { baseUrl: body['baseUrl'] } : {}),
+						vertexProject: asText(body['vertexProject']),
+						vertexLocation: asText(body['vertexLocation']),
+					});
+					if (!saved.ok) {
+						sendJson(res, 400, { error: saved.error });
 						return;
 					}
-					if (modelId === '') {
-						sendJson(res, 400, { error: 'Model ID cannot be empty.' });
-						return;
-					}
-
-					const cfg = loadConfig();
-					const existing = cfg.providers[providerId];
-					const customModels = existing?.customModels ? [...existing.customModels] : [];
-					if (saveAsCustom && !customModels.includes(modelId)) {
-						customModels.push(modelId);
-					}
-
-					if (prov.sdkAdapter === 'google-vertex') {
-						const project =
-							typeof body['vertexProject'] === 'string'
-								? body['vertexProject'].trim()
-								: '';
-						const location =
-							typeof body['vertexLocation'] === 'string' &&
-							body['vertexLocation'].trim() !== ''
-								? body['vertexLocation'].trim()
-								: DEFAULT_VERTEX_LOCATION;
-						if (project === '') {
-							sendJson(res, 400, { error: 'GCP Project ID is required for Vertex AI.' });
-							return;
-						}
-						if (!isValidVertexLocation(location)) {
-							sendJson(res, 400, { error: `Invalid GCP location "${location}".` });
-							return;
-						}
-						cfg.providers[providerId] = {
-							authSelected: 'adc',
-							credentialStorage: existing?.credentialStorage ?? 'plain',
-							selectedModel: modelId,
-							...(customModels.length > 0 ? { customModels } : {}),
-							extraAuthConfig: { project, location },
-						};
-					} else {
-						const apiKey = typeof body['apiKey'] === 'string' ? body['apiKey'].trim() : '';
-						if (prov.requiresApiKey && apiKey !== '') {
-							const store = createCredentialStore('plain');
-							await store.set(providerId, apiKey);
-						}
-						cfg.providers[providerId] = {
-							authSelected: existing?.authSelected ?? 'apiKey',
-							credentialStorage: existing?.credentialStorage ?? 'plain',
-							selectedModel: modelId,
-							...(customModels.length > 0 ? { customModels } : {}),
-							extraAuthConfig: existing?.extraAuthConfig ?? {},
-						};
-					}
-
-					cfg.activeProvider = providerId;
-					saveConfig(cfg);
 					emit('state', buildSnapshot());
-					sendJson(res, 200, { ok: true, model: getActiveModelSummary() });
+					sendJson(res, 200, { ok: true, message: saved.message, model: getActiveModelSummary() });
+					return;
+				}
+
+				if (method === 'GET' && pathname === '/api/models') {
+					sendJson(res, 200, { models: await listModelChoices() });
 					return;
 				}
 
 				if (method === 'POST' && pathname === '/api/model') {
 					const body = await readJsonBody(req);
-					const modelId = typeof body['modelId'] === 'string' ? body['modelId'].trim() : '';
-					const cfg = loadConfig();
-					if (!cfg.activeProvider) {
-						sendJson(res, 400, { error: 'No active provider configured yet.' });
+					const switched = await switchModel(asText(body['model']) || asText(body['modelId']));
+					if (!switched.ok) {
+						sendJson(res, 400, { error: switched.message });
 						return;
 					}
-					setProviderModel(cfg.activeProvider, modelId, { saveAsCustom: true });
 					emit('state', buildSnapshot());
-					sendJson(res, 200, { ok: true, model: getActiveModelSummary() });
+					sendJson(res, 200, { ...switched, model: getActiveModelSummary() });
+					return;
+				}
+
+				if (method === 'POST' && (pathname === '/api/providers' || pathname === '/api/providers/test')) {
+					const input = parseProviderInput(await readJsonBody(req));
+					if (!input) {
+						sendJson(res, 400, { error: 'Unknown API format.' });
+						return;
+					}
+					if (pathname === '/api/providers/test') {
+						sendJson(res, 200, await testCustomProvider(input));
+						return;
+					}
+					const saved = await saveCustomProvider(input);
+					if (saved.ok) emit('state', buildSnapshot());
+					sendJson(res, saved.ok ? 200 : 400, saved);
+					return;
+				}
+
+				if (method === 'POST' && pathname === '/api/providers/delete') {
+					const id = asText((await readJsonBody(req))['id']);
+					if (!(await removeCustomProvider(id))) {
+						sendJson(res, 404, { error: `No custom provider "${id}".` });
+						return;
+					}
+					emit('state', buildSnapshot());
+					sendJson(res, 200, { ok: true });
+					return;
+				}
+
+				if (method === 'POST' && pathname === '/api/trust') {
+					const hash = asText((await readJsonBody(req))['hash']);
+					if (!trustProject(cwd, hash)) {
+						emit('state', buildSnapshot());
+						sendJson(res, 409, { error: 'The files changed while you were reviewing them. Check them again.' });
+						return;
+					}
+					await mcp.connectAll(cwd);
+					emit('state', buildSnapshot());
+					sendJson(res, 200, { ok: true });
+					return;
+				}
+
+				// The same commands, with the same answers, as in the terminal.
+				if (method === 'POST' && pathname === '/api/notices/dismiss') {
+					const { id } = await readJsonBody(req);
+					history = history.filter((t) => t.id !== id || !t.isSystemNotice);
+					emit('state', buildSnapshot());
+					sendJson(res, 200, { ok: true });
+					return;
+				}
+
+				// Slash commands run in the page; this keeps them available to the up arrow.
+				if (method === 'POST' && pathname === '/api/history') {
+					const body = await readJsonBody(req);
+					const prompt = typeof body['prompt'] === 'string' ? body['prompt'].trim() : '';
+					if (prompt === '') {
+						sendJson(res, 400, { error: 'Missing prompt.' });
+						return;
+					}
+					rememberPrompt(prompt);
+					emit('state', buildSnapshot());
+					sendJson(res, 200, { ok: true });
+					return;
+				}
+
+				if (method === 'POST' && pathname === '/api/command') {
+					const body = await readJsonBody(req);
+					const name = asText(body['name']);
+					if (name === 'help') {
+						appendNotice('/help', `\`\`\`\n${HELP_TEXT}\n\`\`\``);
+						emit('state', buildSnapshot());
+						sendJson(res, 200, { ok: true, message: HELP_TEXT });
+						return;
+					}
+					if (!isSharedCommand(name)) {
+						sendJson(res, 400, { error: `Unknown command "/${name}".` });
+						return;
+					}
+					const args = asText(body['args']);
+					const result = await runCommand(name, args);
+					if (body['silent'] !== true) appendNotice(`/${name}${args ? ` ${args}` : ''}`, result.message);
+					emit('state', buildSnapshot());
+					sendJson(res, 200, { ok: true, message: result.message });
 					return;
 				}
 
@@ -1015,6 +1151,7 @@ export async function startAstraWebServer(
 					sessionId = loaded.id;
 					sessionCreatedAt = loaded.createdAt;
 					history = loaded.turns;
+					sessionPrompts = promptsOfSession(loaded.turns);
 					sessionUsage = loaded.usage;
 					compactedSummary = loaded.compactedSummary;
 					agent.checkpoints.clear();
@@ -1066,23 +1203,18 @@ export async function startAstraWebServer(
 					});
 					try {
 						const active = await buildActiveModel();
-						const lowEffort = buildProviderOptions(active.sdkAdapter, 'low');
+						const settings = getRunSettings(active, 'low');
 						const result = await compactConversation(history, active.model, {
 							existingSummary: compactedSummary,
 							focus: focus || undefined,
-							providerOptions: lowEffort.providerOptions,
+							providerOptions: settings.providerOptions,
+							contextWindow: settings.contextWindow,
+							maxOutputTokens: settings.maxOutputTokens,
 							signal: controller.signal,
 						});
 						compactedSummary = result.summary;
 						history = result.keptTurns;
-						if (result.usage) {
-							sessionUsage = {
-								inputTokens: sessionUsage.inputTokens + (result.usage.inputTokens ?? 0),
-								outputTokens: sessionUsage.outputTokens + (result.usage.outputTokens ?? 0),
-								totalTokens: sessionUsage.totalTokens + (result.usage.totalTokens ?? 0),
-								turns: sessionUsage.turns,
-							};
-						}
+						sessionUsage = addToSessionUsage(sessionUsage, result.usage, active, 0);
 						persistCurrentSession();
 						isRunning = false;
 						activeAbort = null;
@@ -1327,13 +1459,12 @@ export async function startAstraWebServer(
 									? 'google'
 									: null;
 					if (sttApiKey && keyProvider) {
-						const store = createCredentialStore('plain');
-						await store.set(keyProvider, sttApiKey);
 						const cfg = loadConfig();
+						await getCredentialStore(keyProvider, cfg).set(keyProvider, sttApiKey);
 						if (!cfg.providers[keyProvider]) {
 							cfg.providers[keyProvider] = {
 								authSelected: 'apiKey',
-								credentialStorage: 'plain',
+								credentialStorage: cfg.keyStorage ?? 'plain',
 								selectedModel:
 									keyProvider === 'groq'
 										? 'llama-3.3-70b-versatile'
@@ -1455,6 +1586,9 @@ export async function startAstraWebServer(
 		void mcp.connectAll(cwd).then(() => emit('state', buildSnapshot())).catch(() => {});
 	}
 	if (!options.skipUpdateCheck) {
+		void refreshCatalog().then((changed) => {
+			if (changed) emit('state', buildSnapshot());
+		});
 		void checkForUpdate()
 			.then((res) => {
 				updateStatus = res;
@@ -1486,6 +1620,8 @@ export async function startAstraWebServer(
 		sseClients.clear();
 		await closeSharedBrowserSession().catch(() => {});
 		await mcp.closeAll().catch(() => {});
+		stopLanguageServers();
+		await backgroundProcesses.stopAll();
 		await new Promise<void>((resolveClose) => {
 			server.close(() => resolveClose());
 		});

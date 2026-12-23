@@ -61,7 +61,11 @@ describe('MCP config & manager', () => {
 			'utf-8',
 		);
 
-		const merged = loadMcpServers(workspace, globalFile);
+		const untrusted = loadMcpServers(workspace, globalFile, () => false);
+		expect(untrusted.find((s) => s.name === 'db')?.needsTrust).toBe(true);
+		expect(untrusted.find((s) => s.name === 'docs')?.scope).toBe('global');
+
+		const merged = loadMcpServers(workspace, globalFile, () => true);
 		expect(merged.map((s) => s.name)).toEqual(['db', 'docs', 'local-fs']);
 		const docs = merged.find((s) => s.name === 'docs');
 		expect(docs?.scope).toBe('project');

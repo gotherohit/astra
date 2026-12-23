@@ -1,17 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Box, Text } from 'ink';
 import Spinner from 'ink-spinner';
-import {
-	fetchOpenAICompatibleModels,
-	loadRegistry,
-	type Registry,
-} from '../config/registry.js';
-import { getAvailableModels, loadConfig, saveConfig } from '../config/config.js';
-import { createCredentialStore } from '../config/credentials/index.js';
+import { discoverModels, loadRegistry, type Registry } from '../config/registry.js';
+import { getAvailableModels, loadConfig } from '../config/config.js';
+import { getCredentialStore } from '../config/credentials/index.js';
+import { getProviderKey, saveProviderSelection } from '../config/models.js';
 import {
 	DEFAULT_VERTEX_LOCATION,
 	inspectGoogleAdc,
-	isValidVertexLocation,
 	resolveVertexSettings,
 	VERTEX_LOCATION_PRESETS,
 	type GoogleAdcInfo,
@@ -25,32 +21,6 @@ const CUSTOM_LOCATION_VALUE = '__custom_location__';
 interface ConfigWizardProps {
 	onSaved?: (notice?: string) => void;
 	onCancel?: () => void;
-}
-
-function saveSelection(
-	providerId: string,
-	model: string,
-	saveAsCustom: boolean,
-	options: {
-		authSelected?: 'apiKey' | 'oauth' | 'credentialsFile' | 'adc';
-		extraAuthConfig?: Record<string, unknown>;
-	} = {},
-): void {
-	const config = loadConfig();
-	const existing = config.providers[providerId];
-	const customModels = existing?.customModels ? [...existing.customModels] : [];
-	if (saveAsCustom && model !== '' && !customModels.includes(model)) {
-		customModels.push(model);
-	}
-	config.providers[providerId] = {
-		authSelected: options.authSelected ?? existing?.authSelected ?? 'apiKey',
-		credentialStorage: existing?.credentialStorage ?? 'plain',
-		selectedModel: model,
-		...(customModels.length > 0 ? { customModels } : {}),
-		extraAuthConfig: options.extraAuthConfig ?? existing?.extraAuthConfig ?? {},
-	};
-	config.activeProvider = providerId;
-	saveConfig(config);
 }
 
 /**
@@ -71,6 +41,7 @@ export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
 	const [vertexLocation, setVertexLocation] = useState<string>(DEFAULT_VERTEX_LOCATION);
 	const [customVertexLocation, setCustomVertexLocation] = useState<string>('');
 	const [adcInfo, setAdcInfo] = useState<GoogleAdcInfo>({ detected: false, source: 'none' });
+	const [baseUrl, setBaseUrl] = useState<string>('');
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
 	const initProviderFields = async (reg: Registry, pid: string) => {
@@ -80,11 +51,13 @@ export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
 		if (!prov) return;
 
 		let list = getAvailableModels(prov.models, pc);
-		if (prov.sdkAdapter === 'openai-compatible' && prov.baseUrl && !prov.requiresApiKey) {
-			const discovered = await fetchOpenAICompatibleModels(prov.baseUrl);
-			list = [...new Set([...discovered, ...list])];
+		if (prov.custom || (prov.sdkAdapter === 'openai-compatible' && !prov.requiresApiKey)) {
+			const key = prov.requiresApiKey ? await getProviderKey(pid, prov, config) : null;
+			const { models } = await discoverModels(prov, key, 2500);
+			list = [...new Set([...models, ...list])];
 		}
 
+		setBaseUrl(pc?.baseUrl ?? '');
 		setModelsByProvider((prev) => ({ ...prev, [pid]: list }));
 
 		const currentModel = pc?.selectedModel ?? list[0] ?? CUSTOM_MODEL_VALUE;
@@ -114,7 +87,7 @@ export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
 		}
 
 		const envPresent = prov.envVar !== '' && Boolean(process.env[prov.envVar]);
-		const store = createCredentialStore('plain');
+		const store = getCredentialStore(pid, config);
 		const existingStored = (await store.get(pid)) !== null;
 		setHasStoredKey(existingStored);
 		setApiKeyInput('');
@@ -307,11 +280,27 @@ export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
 									value: apiKeyInput,
 									mask: '*',
 									placeholder: `paste ${provider.name} API key (hidden)`,
-									hint: 'Saved with user-only permissions at ~/.astra/astra-cred.json',
+									hint: 'Saved for your account only (/keys shows where)',
 									onChange: setApiKeyInput,
 								},
 							] satisfies FormField[])
 						: []),
+				] satisfies FormField[])
+			: []),
+		...(!isVertex && provider && !provider.custom
+			? ([
+					{
+						id: 'baseUrl',
+						kind: 'text',
+						label: 'Base URL',
+						value: baseUrl,
+						placeholder: 'default — change only for a proxy or company gateway',
+						hint: 'Requests and your API key go to this address. For a new endpoint use /provider instead.',
+						onChange: (v) => {
+							setBaseUrl(v);
+							setErrorMsg(null);
+						},
+					},
 				] satisfies FormField[])
 			: []),
 	];
@@ -324,49 +313,25 @@ export function ConfigWizard({ onSaved, onCancel }: ConfigWizardProps) {
 			return;
 		}
 
-		if (isVertex) {
-			const finalProject = vertexProject.trim();
-			if (finalProject === '') {
-				setErrorMsg('Please enter your GCP Project ID for Google Vertex AI.');
-				return;
-			}
-			const finalLocation = (
-				vertexLocation === CUSTOM_LOCATION_VALUE ? customVertexLocation : vertexLocation
-			).trim();
-			if (!isValidVertexLocation(finalLocation)) {
-				setErrorMsg(
-					'Please enter a valid GCP location (letters, digits, hyphens — e.g. global, us-central1).',
-				);
-				return;
-			}
-
-			saveSelection(providerId, finalModel, isCustom, {
-				authSelected: 'adc',
-				extraAuthConfig: {
-					project: finalProject,
-					location: finalLocation,
-				},
-			});
-			setErrorMsg(null);
-			onSaved?.(
-				`Active model configured: "${providerId}/${finalModel}" (GCP project: ${finalProject}, location: ${finalLocation}, auth: Google ADC).`,
-			);
+		if (!isVertex && provider?.requiresApiKey && keySource === 'stored' && apiKeyInput.trim() === '') {
+			setErrorMsg(`Please enter an API key for ${provider.name} (or switch API Key Mode).`);
 			return;
 		}
-
-		if (provider?.requiresApiKey && keySource === 'stored') {
-			const trimmedKey = apiKeyInput.trim();
-			if (trimmedKey === '') {
-				setErrorMsg(`Please enter an API key for ${provider.name} (or switch API Key Mode).`);
-				return;
-			}
-			const store = createCredentialStore('plain');
-			await store.set(providerId, trimmedKey);
+		const res = await saveProviderSelection({
+			providerId,
+			modelId: finalModel,
+			saveAsCustom: isCustom,
+			apiKey: keySource === 'stored' ? apiKeyInput : '',
+			baseUrl,
+			vertexProject,
+			vertexLocation: vertexLocation === CUSTOM_LOCATION_VALUE ? customVertexLocation : vertexLocation,
+		});
+		if (!res.ok) {
+			setErrorMsg(res.error);
+			return;
 		}
-
-		saveSelection(providerId, finalModel, isCustom);
 		setErrorMsg(null);
-		onSaved?.(`Active model configured: "${providerId}/${finalModel}".`);
+		onSaved?.(res.message);
 	};
 
 	return (

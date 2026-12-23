@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Box, Text, useInput } from 'ink';
 import TextInput from 'ink-text-input';
-import { filterSlashSuggestions } from '../commands/index.js';
+import { filterSlashSuggestions, textToContinue, type SlashSuggestion } from '../commands/index.js';
 import { extractActiveAtQuery, filterFileMentions } from '../agent/mentions.js';
 import type { SkillInfo } from '../skills/index.js';
 import { BRAND } from '../theme/brand.js';
@@ -18,6 +18,9 @@ interface PromptInputProps {
 	onSubmit: (value: string) => void;
 }
 
+const labelOf = (item: SlashSuggestion): string =>
+	item.takes === undefined ? item.command : `${item.command} ${item.takes}`;
+
 export function PromptInput({
 	value,
 	isDisabled,
@@ -33,12 +36,9 @@ export function PromptInput({
 	const [selectedIndex, setSelectedIndex] = useState<number>(0);
 	const [menuDismissed, setMenuDismissed] = useState<boolean>(false);
 
-	// Mode 1: Slash command & skill palette (typing /... before first space)
-	const isSlashQuery = value.startsWith('/') && !value.includes(' ');
-	const slashSuggestions = useMemo(
-		() => (isSlashQuery ? filterSlashSuggestions(value, skills) : []),
-		[isSlashQuery, value, skills],
-	);
+	// Mode 1: commands and skills ("/k"), or the options of a command ("/keys s")
+	const slashSuggestions = useMemo(() => filterSlashSuggestions(value, skills), [value, skills]);
+	const isSlashQuery = slashSuggestions.length > 0;
 
 	// Mode 2: @file mention picker (typing @... anywhere in prompt)
 	const atMatch = useMemo(
@@ -50,10 +50,11 @@ export function PromptInput({
 		[atMatch, workspaceFiles],
 	);
 
-	const showSlashMenu =
-		!isDisabled && isSlashQuery && !menuDismissed && slashSuggestions.length > 0;
+	// A recalled prompt opens no menu, so the arrows keep walking through the history.
+	const canShowMenu = !isDisabled && !menuDismissed && historyIndex === -1;
+	const showSlashMenu = canShowMenu && isSlashQuery;
 	const showFileMenu =
-		!isDisabled && !showSlashMenu && atMatch !== null && !menuDismissed && fileSuggestions.length > 0;
+		canShowMenu && !showSlashMenu && atMatch !== null && fileSuggestions.length > 0;
 	const activeListLength = showSlashMenu
 		? slashSuggestions.length
 		: showFileMenu
@@ -144,6 +145,7 @@ export function PromptInput({
 		{ isActive: !isDisabled },
 	);
 
+	const labelWidth = Math.max(18, ...slashSuggestions.map((item) => labelOf(item).length));
 	const windowStart = Math.max(
 		0,
 		Math.min(
@@ -154,47 +156,7 @@ export function PromptInput({
 
 	return (
 		<Box flexDirection="column" marginTop={1}>
-			<Box>
-				<Text color={BRAND.orange} bold>
-					{'❯ '}
-				</Text>
-				{isDisabled ? (
-					<Text color="gray" dimColor>
-						working… (press Esc to cancel)
-					</Text>
-				) : (
-					<TextInput
-						key={cursorKey}
-						value={value}
-						onChange={(next) => {
-							setMenuDismissed(false);
-							onChange(next);
-						}}
-						onSubmit={(submitted) => {
-							if (showFileMenu) {
-								const pickedFile = fileSuggestions[selectedIndex];
-								if (pickedFile) {
-									applyFileSuggestion(pickedFile);
-									return;
-								}
-							}
-							setHistoryIndex(-1);
-							setDraft('');
-							if (showSlashMenu) {
-								const picked = slashSuggestions[selectedIndex];
-								if (picked) {
-									setMenuDismissed(false);
-									onSubmit(picked.command);
-									return;
-								}
-							}
-							onSubmit(submitted);
-						}}
-						placeholder="Type a message, / for commands & skills, or @ to attach a file"
-					/>
-				)}
-			</Box>
-
+			{/* Menus open above, so the line being typed never moves */}
 			{showSlashMenu && (
 				<Box
 					flexDirection="column"
@@ -207,7 +169,7 @@ export function PromptInput({
 						.map((item, idx) => {
 							const actualIndex = windowStart + idx;
 							const isSelected = actualIndex === selectedIndex;
-							const label = item.command.padEnd(18);
+							const label = labelOf(item).padEnd(labelWidth);
 							return (
 								<Box key={item.command} gap={1}>
 									<Text color={isSelected ? BRAND.orange : 'gray'}>
@@ -272,6 +234,54 @@ export function PromptInput({
 					</Text>
 				</Box>
 			)}
+
+			<Box>
+				<Text color={BRAND.orange} bold>
+					{'❯ '}
+				</Text>
+				{isDisabled ? (
+					<Text color="gray" dimColor>
+						working… (press Esc to cancel)
+					</Text>
+				) : (
+					<TextInput
+						key={cursorKey}
+						value={value}
+						onChange={(next) => {
+							setMenuDismissed(false);
+							setHistoryIndex(-1);
+							onChange(next);
+						}}
+						onSubmit={(submitted) => {
+							if (showFileMenu) {
+								const pickedFile = fileSuggestions[selectedIndex];
+								if (pickedFile) {
+									applyFileSuggestion(pickedFile);
+									return;
+								}
+							}
+							setHistoryIndex(-1);
+							setDraft('');
+							if (showSlashMenu) {
+								const picked = slashSuggestions[selectedIndex];
+								if (picked) {
+									const more = textToContinue(picked, submitted);
+									if (more !== null) {
+										onChange(more);
+										setCursorKey((k) => k + 1);
+										return;
+									}
+									setMenuDismissed(false);
+									onSubmit(picked.command);
+									return;
+								}
+							}
+							onSubmit(submitted);
+						}}
+						placeholder="Type a message, / for commands & skills, or @ to attach a file"
+					/>
+				)}
+			</Box>
 		</Box>
 	);
 }

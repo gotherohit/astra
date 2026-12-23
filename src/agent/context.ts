@@ -3,14 +3,128 @@ import type { Attachment, ConversationTurn } from './types.js';
 import type { StreamProviderOptions } from './effort.js';
 import { isUnsupportedProviderOptionError } from './errors.js';
 
+type AssistantMessage = Extract<ModelMessage, { role: 'assistant' }>;
+type ToolMessage = Extract<ModelMessage, { role: 'tool' }>;
+
 export const MAX_TOOL_OUTPUT_CHARS = 16_000;
-export const MAX_HISTORY_CHARS = 60_000;
-export const AUTO_COMPACT_THRESHOLD_CHARS = 45_000;
-export const MAX_HISTORY_TURNS = 20;
+const CHARS_PER_TOKEN = 4;
+/** Rough size of one image or PDF, which providers bill by area rather than by bytes. */
+const BINARY_PART_CHARS = 6_000;
+const FALLBACK_CONTEXT_WINDOW = 128_000;
+/** Share of the model's window that past turns may fill, and where compaction starts. */
+const HISTORY_SHARE = 0.6;
+const AUTO_COMPACT_SHARE = 0.5;
+const PRUNED_TOOL_OUTPUT_CHARS = 1_000;
+export const CLEARED_TOOL_OUTPUT =
+	'[Old tool output cleared to free up context. Run the tool again if you need it.]';
+
+export const historyBudgetChars = (contextWindow: number = FALLBACK_CONTEXT_WINDOW): number =>
+	Math.floor(contextWindow * HISTORY_SHARE * CHARS_PER_TOKEN);
+export const autoCompactThresholdChars = (contextWindow: number = FALLBACK_CONTEXT_WINDOW): number =>
+	Math.floor(contextWindow * AUTO_COMPACT_SHARE * CHARS_PER_TOKEN);
 export const DEFAULT_KEEP_RECENT_TURNS = 2;
 
 export function estimateTokens(text: string): number {
-	return Math.ceil(text.length / 4);
+	return Math.ceil(text.length / CHARS_PER_TOKEN);
+}
+
+/** Approximate size of messages in characters, counting binaries at a fixed size. */
+export function measureChars(value: unknown): number {
+	if (typeof value === 'string') return value.length;
+	if (typeof value !== 'object' || value === null) return 4;
+	if (value instanceof Uint8Array) return BINARY_PART_CHARS;
+	if (Array.isArray(value)) return value.reduce<number>((sum, v) => sum + measureChars(v), 0);
+	const obj = value as Record<string, unknown>;
+	if (obj.type === 'file' || obj.type === 'image') return BINARY_PART_CHARS;
+	return Object.entries(obj).reduce((sum, [k, v]) => sum + k.length + measureChars(v), 0);
+}
+
+function mapToolOutputs(
+	message: ToolMessage,
+	map: (text: string) => string,
+): ToolMessage {
+	return {
+		...message,
+		content: message.content.map((part) => {
+			if (part.type !== 'tool-result') return part;
+			const { output } = part;
+			if (output.type === 'text') {
+				return { ...part, output: { ...output, value: map(output.value) } };
+			}
+			if (output.type === 'content') {
+				const text = output.value.map((v) => (v.type === 'text' ? v.text : '[image]')).join('\n');
+				return { ...part, output: { type: 'text' as const, value: map(text) } };
+			}
+			return part;
+		}),
+	};
+}
+
+/** Replaces images and PDFs with a note; used for saved sessions and past screenshots. */
+export function stripBinaries(messages: ModelMessage[]): ModelMessage[] {
+	return messages.map((m): ModelMessage => {
+		if (m.role === 'tool') {
+			const hasMedia = m.content.some((p) => p.type === 'tool-result' && p.output.type === 'content');
+			return hasMedia ? mapToolOutputs(m, (t) => t) : m;
+		}
+		if (m.role === 'user' && Array.isArray(m.content)) {
+			return {
+				...m,
+				content: m.content.map((p) =>
+					p.type === 'text' ? p : { type: 'text' as const, text: '[file attached earlier]' },
+				),
+			};
+		}
+		return m;
+	});
+}
+
+/**
+ * Removes what only the original model can read: signed or encrypted reasoning and
+ * provider item IDs. Text, tool calls and tool results stay.
+ */
+function toPortable(messages: ModelMessage[]): ModelMessage[] {
+	const out: ModelMessage[] = [];
+	for (const m of messages) {
+		const { providerOptions: _drop, ...rest } = m;
+		if (m.role !== 'assistant' || typeof m.content === 'string') {
+			out.push(rest as ModelMessage);
+			continue;
+		}
+		const content = m.content
+			.filter((p) => p.type !== 'reasoning')
+			.map((p) => {
+				const { providerOptions: _options, ...part } = p as typeof p & { providerOptions?: unknown };
+				return part;
+			}) as Exclude<AssistantMessage['content'], string>;
+		if (content.length > 0) out.push({ role: 'assistant', content });
+	}
+	return out;
+}
+
+/** A past turn exactly as it happened, or null for turns saved before Astra kept them. */
+function replayTurn(turn: ConversationTurn, options: { modelRef?: string; portable?: boolean }): ModelMessage[] | null {
+	if (!turn.modelMessages || turn.modelMessages.length === 0) return null;
+	const isSameModel = options.modelRef !== undefined && turn.modelRef === options.modelRef;
+	const messages = stripBinaries(
+		options.portable || !isSameModel ? toPortable(turn.modelMessages) : turn.modelMessages,
+	);
+	// A cancelled or failed turn ends with tool results; close it so roles keep alternating.
+	if (messages[messages.length - 1]?.role !== 'assistant') {
+		messages.push({ role: 'assistant', content: turn.agentResponse || '(No reply.)' });
+	}
+	return messages;
+}
+
+function summarizedTurn(turn: ConversationTurn): ModelMessage[] {
+	const toolHeader = summarizeTurnTools(turn);
+	return [
+		{ role: 'user', content: turn.userPrompt },
+		{
+			role: 'assistant',
+			content: toolHeader ? `${toolHeader}\n\n${turn.agentResponse}` : turn.agentResponse,
+		},
+	];
 }
 
 /**
@@ -62,7 +176,7 @@ export function serializeTurnForCompaction(turn: ConversationTurn): string {
 				const summary = seg.summary ?? JSON.stringify(seg.input);
 				toolTrace.push(`- Called ${seg.toolName}(${summary})`);
 			} else if (seg.type === 'tool-result') {
-				const snippet = seg.output.replace(/\s+/g, ' ').trim().slice(0, 180);
+				const snippet = seg.output.replace(/\s+/g, ' ').trim().slice(0, 400);
 				toolTrace.push(`  -> ${seg.isError ? '[ERROR] ' : ''}${snippet}`);
 			}
 		}
@@ -78,7 +192,14 @@ export function serializeTurnForCompaction(turn: ConversationTurn): string {
 export function estimateHistoryChars(history: ConversationTurn[]): number {
 	return history
 		.filter((t) => !t.isSystemNotice)
-		.reduce((sum, t) => sum + t.userPrompt.length + t.agentResponse.length, 0);
+		.reduce(
+			(sum, t) =>
+				sum +
+				(t.modelMessages
+					? measureChars(t.modelMessages)
+					: t.userPrompt.length + t.agentResponse.length),
+			0,
+		);
 }
 
 /**
@@ -87,7 +208,7 @@ export function estimateHistoryChars(history: ConversationTurn[]): number {
  */
 export function shouldAutoCompact(
 	history: ConversationTurn[],
-	thresholdChars: number = AUTO_COMPACT_THRESHOLD_CHARS,
+	thresholdChars: number = autoCompactThresholdChars(),
 ): boolean {
 	const realTurns = history.filter((t) => !t.isSystemNotice);
 	if (realTurns.length <= DEFAULT_KEEP_RECENT_TURNS) return false;
@@ -106,25 +227,40 @@ export function buildBoundedMessages(
 		maxChars?: number;
 		maxTurns?: number;
 		attachments?: Attachment[];
+		/** Current "provider/model"; reasoning is replayed only to the model that wrote it. */
+		modelRef?: string;
+		/** Always drop provider-specific parts (OpenAI item IDs expire on the server). */
+		portable?: boolean;
 	} = {},
 ): ModelMessage[] {
-	const maxChars = options.maxChars ?? MAX_HISTORY_CHARS;
-	const maxTurns = options.maxTurns ?? MAX_HISTORY_TURNS;
+	const maxChars = options.maxChars ?? historyBudgetChars();
+	const maxTurns = options.maxTurns ?? Number.MAX_SAFE_INTEGER;
 
 	const realTurns = history.filter((t) => !t.isSystemNotice);
 	const recentSlice = realTurns.slice(-maxTurns);
 
-	const selectedTurns: ConversationTurn[] = [];
+	// Newest first: whole turn, then the turn with long tool output cut, then a short summary.
+	const selectedTurns: ModelMessage[][] = [];
 	let usedChars = 0;
-
 	for (let i = recentSlice.length - 1; i >= 0; i--) {
 		const turn = recentSlice[i]!;
-		const turnChars = turn.userPrompt.length + turn.agentResponse.length;
-		if (selectedTurns.length > 0 && usedChars + turnChars > maxChars) {
-			break;
-		}
-		selectedTurns.unshift(turn);
-		usedChars += turnChars;
+		const full = replayTurn(turn, options);
+		const forms = full
+			? [
+					full,
+					full.map((m) =>
+						m.role === 'tool'
+							? mapToolOutputs(m, (t) => truncateForModel(t, PRUNED_TOOL_OUTPUT_CHARS))
+							: m,
+					),
+					summarizedTurn(turn),
+				]
+			: [summarizedTurn(turn)];
+		const fitting = forms.find((f) => usedChars + measureChars(f) <= maxChars);
+		if (!fitting && selectedTurns.length > 0) break;
+		const chosen = fitting ?? forms[forms.length - 1]!;
+		selectedTurns.unshift(chosen);
+		usedChars += measureChars(chosen);
 	}
 
 	const messages: ModelMessage[] = [];
@@ -152,14 +288,7 @@ export function buildBoundedMessages(
 		});
 	}
 
-	for (const turn of selectedTurns) {
-		messages.push({ role: 'user', content: turn.userPrompt });
-		const toolHeader = summarizeTurnTools(turn);
-		messages.push({
-			role: 'assistant',
-			content: toolHeader ? `${toolHeader}\n\n${turn.agentResponse}` : turn.agentResponse,
-		});
-	}
+	for (const turnMessages of selectedTurns) messages.push(...turnMessages);
 
 	const attachments = options.attachments ?? [];
 	const textAttachments = attachments.filter((a) => a.kind === 'text' && a.text !== undefined);
@@ -208,6 +337,9 @@ export interface CompactOptions {
 	keepRecentTurns?: number;
 	providerOptions?: StreamProviderOptions;
 	signal?: AbortSignal;
+	/** Tokens the summarising model can hold. */
+	contextWindow?: number;
+	maxOutputTokens?: number;
 }
 
 export interface CompactResult {
@@ -241,6 +373,33 @@ Rules:
 - Never invent facts or omit failed commands.
 - Keep it compact and information-dense (no conversational filler).`;
 
+async function summarize(transcript: string, model: LanguageModel, options: CompactOptions) {
+	const system = options.focus
+		? `${COMPACTION_SYSTEM_PROMPT}\n\nAdditional user focus instructions: ${options.focus}`
+		: COMPACTION_SYSTEM_PROMPT;
+	const prompt = truncateForModel(
+		transcript,
+		historyBudgetChars(options.contextWindow ?? FALLBACK_CONTEXT_WINDOW),
+	);
+	const run = (providerOptions?: StreamProviderOptions) =>
+		generateText({
+			model,
+			abortSignal: options.signal,
+			system,
+			prompt,
+			...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
+			...(providerOptions !== undefined ? { providerOptions } : {}),
+		});
+	try {
+		return await run(options.providerOptions);
+	} catch (err) {
+		if (options.providerOptions !== undefined && isUnsupportedProviderOptionError(err)) {
+			return run(undefined);
+		}
+		throw err;
+	}
+}
+
 /**
  * Industry-grade compaction:
  * - Preserves tool call/file-edit traces in the compaction input
@@ -272,32 +431,7 @@ export async function compactConversation(
 
 	const rawTranscript = transcriptParts.join('\n\n---\n\n');
 	const estimatedTokensBefore = estimateTokens(rawTranscript);
-	const boundedTranscript = truncateForModel(rawTranscript, 48_000);
-
-	const system = options.focus
-		? `${COMPACTION_SYSTEM_PROMPT}\n\nAdditional user focus instructions: ${options.focus}`
-		: COMPACTION_SYSTEM_PROMPT;
-
-	const runSummarize = (providerOptions?: StreamProviderOptions) =>
-		generateText({
-			model,
-			abortSignal: options.signal,
-			system,
-			prompt: boundedTranscript,
-			...(providerOptions !== undefined ? { providerOptions } : {}),
-		});
-
-	let result;
-	try {
-		result = await runSummarize(options.providerOptions);
-	} catch (err) {
-		if (options.providerOptions !== undefined && isUnsupportedProviderOptionError(err)) {
-			result = await runSummarize(undefined);
-		} else {
-			throw err;
-		}
-	}
-
+	const result = await summarize(rawTranscript, model, options);
 	const summary = result.text.trim();
 	const estimatedTokensAfter = estimateTokens(summary);
 	const savedPercent =
@@ -316,5 +450,81 @@ export async function compactConversation(
 		estimatedTokensAfter,
 		savedPercent,
 		usage: result.usage,
+	};
+}
+
+// ---------- Keeping a single long run inside the context window ----------
+
+/** Clears tool output older than the most recent `protectChars`. Returns new messages. */
+export function clearOldToolOutputs(messages: ModelMessage[], protectChars: number): ModelMessage[] {
+	const out = [...messages];
+	let seen = 0;
+	for (let i = out.length - 1; i >= 0; i--) {
+		const message = out[i]!;
+		if (message.role !== 'tool') continue;
+		const isRecent = seen < protectChars;
+		seen += measureChars(message.content);
+		if (isRecent) continue;
+		out[i] = mapToolOutputs(message, (t) => (t.length > 400 ? CLEARED_TOOL_OUTPUT : t));
+	}
+	return out;
+}
+
+function serializeMessages(messages: ModelMessage[]): string {
+	const lines: string[] = [];
+	for (const m of messages) {
+		if (typeof m.content === 'string') {
+			lines.push(`${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`);
+			continue;
+		}
+		for (const part of m.content) {
+			if (part.type === 'text') {
+				lines.push(`${m.role === 'user' ? 'User' : 'Assistant'}: ${part.text}`);
+			} else if (part.type === 'tool-call') {
+				lines.push(`- Called ${part.toolName}(${truncateForModel(JSON.stringify(part.input), 1_500)})`);
+			} else if (part.type === 'tool-result' && part.output.type === 'text') {
+				lines.push(`  -> ${truncateForModel(part.output.value, 1_500)}`);
+			}
+		}
+	}
+	return lines.join('\n');
+}
+
+/**
+ * Summarises everything but the latest steps of a running task. `turnStart` is the index
+ * of the current prompt, which is kept word for word. Returns null when there is nothing
+ * old enough to summarise.
+ */
+export async function compactRunningTask(
+	messages: ModelMessage[],
+	turnStart: number,
+	keepChars: number,
+	model: LanguageModel,
+	options: CompactOptions = {},
+): Promise<{ messages: ModelMessage[]; turnStart: number; summary: string; usage?: LanguageModelUsage } | null> {
+	// Cut only before an assistant message, so a tool call is never separated from its result.
+	let cut = messages.length;
+	let kept = 0;
+	for (let i = messages.length - 1; i > turnStart; i--) {
+		kept += measureChars(messages[i]);
+		if (kept > keepChars) break;
+		if (messages[i]!.role === 'assistant') cut = i;
+	}
+	const older = [...messages.slice(0, turnStart), ...messages.slice(turnStart, cut)];
+	if (cut <= turnStart + 1 && turnStart === 0) return null;
+
+	const result = await summarize(serializeMessages(older), model, options);
+	const summary = result.text.trim();
+	if (summary === '') return null;
+	return {
+		summary,
+		turnStart: 2,
+		usage: result.usage,
+		messages: [
+			{ role: 'user', content: `[Working memory from earlier work]\n${summary}` },
+			{ role: 'assistant', content: 'Understood. I will continue from this working memory.' },
+			messages[turnStart]!,
+			...messages.slice(cut),
+		],
 	};
 }

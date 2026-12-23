@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { join } from 'node:path';
 import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import type {
@@ -9,14 +9,24 @@ import type {
 	SessionUsage,
 } from './agent/types.js';
 import { AstraAgent } from './agent/AstraAgent.js';
-import { compactConversation, shouldAutoCompact } from './agent/context.js';
-import { buildProviderOptions } from './agent/effort.js';
+import {
+	autoCompactThresholdChars,
+	compactConversation,
+	shouldAutoCompact,
+} from './agent/context.js';
+import {
+	addToSessionUsage,
+	createTurn,
+	EMPTY_USAGE,
+	recoverPartialOutput,
+} from './agent/turns.js';
 import { formatAgentError } from './agent/errors.js';
 import { getWorkspaceGitDiff } from './agent/gitDiff.js';
 import { expandFileMentions, listWorkspaceFiles } from './agent/mentions.js';
 import {
 	buildActiveModel,
 	getActiveModelSummary,
+	getRunSettings,
 	NotConfiguredError,
 	type ActiveModelSummary,
 } from './agent/model.js';
@@ -24,17 +34,14 @@ import type {
 	PermissionDecision,
 	PermissionRequest,
 } from './agent/permissions.js';
-import {
-	getReasoningEffort,
-	loadConfig,
-	ReasoningEffortSchema,
-	setProviderModel,
-	setReasoningEffort,
-	type ReasoningEffort,
-} from './config/config.js';
+import { getReasoningEffort, type ReasoningEffort } from './config/config.js';
+import { refreshCatalog } from './config/catalog.js';
+import { switchModel } from './config/models.js';
+import { getProjectTrust, trustProject } from './config/trust.js';
+import { runCopyCommand } from './commands/copy.js';
+import { runSharedCommand } from './commands/shared.js';
 import { HELP_TEXT, parseSlashCommand } from './commands/index.js';
 import { discoverCustomCommands, expandCustomCommand } from './commands/custom.js';
-import { estimateCostUsd, formatCostUsd } from './agent/cost.js';
 import {
 	clearProjectMemory,
 	deleteProjectMemory,
@@ -43,7 +50,12 @@ import {
 } from './memory/index.js';
 import { saveExportedSession } from './storage/export.js';
 import { checkForUpdate } from './updater/index.js';
-import { appendPromptHistory, loadPromptHistory } from './storage/promptHistory.js';
+import {
+	appendPromptHistory,
+	loadPromptHistory,
+	orderForRecall,
+	promptsOfSession,
+} from './storage/promptHistory.js';
 import { loadSession, saveSession } from './storage/sessions.js';
 import { McpManager, type McpServerStatus } from './mcp/manager.js';
 import {
@@ -52,10 +64,13 @@ import {
 	scaffoldSkill,
 	type SkillInfo,
 } from './skills/index.js';
+import { SPACER } from './terminal/bottomPinnedStdout.js';
 import { ResponseView } from './components/ResponseView.js';
 import { PromptInput } from './components/PromptInput.js';
 import { ConfigWizard } from './components/ConfigWizard.js';
 import { ModelPicker } from './components/ModelPicker.js';
+import { ProviderForm } from './components/ProviderForm.js';
+import { TrustPrompt } from './components/TrustPrompt.js';
 import { SessionPicker } from './components/SessionPicker.js';
 import { McpManagerModal } from './components/McpManagerModal.js';
 import { PermissionPrompt } from './components/PermissionPrompt.js';
@@ -72,13 +87,6 @@ interface PendingPermission {
 	request: PermissionRequest;
 	resolve: (decision: PermissionDecision) => void;
 }
-
-const EMPTY_USAGE: SessionUsage = {
-	inputTokens: 0,
-	outputTokens: 0,
-	totalTokens: 0,
-	turns: 0,
-};
 
 export interface AppProps {
 	openSessionPickerOnStart?: boolean;
@@ -116,12 +124,22 @@ export function App({
 	const [sessionKey, setSessionKey] = useState<number>(0);
 	const [liveTurn, setLiveTurn] = useState<Segment[]>([]);
 	const [promptHistory, setPromptHistory] = useState<string[]>(() => loadPromptHistory());
+	const [sessionPrompts, setSessionPrompts] = useState<string[]>([]);
+	const recallablePrompts = useMemo(
+		() => orderForRecall(promptHistory, sessionPrompts),
+		[promptHistory, sessionPrompts],
+	);
 	const [compactedSummary, setCompactedSummary] = useState<string | undefined>(undefined);
 	const [sessionUsage, setSessionUsage] = useState<SessionUsage>(EMPTY_USAGE);
 	const [planMode, setPlanMode] = useState<boolean>(false);
 	const [modelSummary, setModelSummary] = useState<ActiveModelSummary>(() =>
 		getActiveModelSummary(),
 	);
+	const [pickerQuery, setPickerQuery] = useState<string>('');
+	const [trustReview, setTrustReview] = useState(() => {
+		const trust = getProjectTrust(cwd);
+		return trust.needsReview ? trust : null;
+	});
 	const [effort, setEffort] = useState<ReasoningEffort>(() => getReasoningEffort());
 	const [pendingPermission, setPendingPermission] = useState<PendingPermission | null>(null);
 	const [updateNotice, setUpdateNotice] = useState<string | null>(null);
@@ -150,6 +168,13 @@ export function App({
 			void mcpManager.closeAll();
 		};
 	}, [cwd]);
+
+	// Model limits and prices, refreshed at most once a day
+	useEffect(() => {
+		void refreshCatalog().then((changed) => {
+			if (changed) setModelSummary(getActiveModelSummary());
+		});
+	}, []);
 
 	// Non-blocking background update check (24h cached)
 	useEffect(() => {
@@ -189,6 +214,7 @@ export function App({
 		setSessionId(crypto.randomUUID());
 		sessionCreatedAtRef.current = new Date();
 		setHistory([]);
+		setSessionPrompts([]);
 		setCompactedSummary(undefined);
 		setSessionUsage(EMPTY_USAGE);
 		setSessionKey((k) => k + 1);
@@ -208,6 +234,7 @@ export function App({
 			sessionCreatedAtRef.current = loaded.createdAt;
 			setCompactedSummary(loaded.compactedSummary);
 			setSessionUsage(loaded.usage);
+			setSessionPrompts(promptsOfSession(loaded.turns));
 			setHistory([
 				...loaded.turns,
 				{
@@ -244,6 +271,10 @@ export function App({
 	useInput((_input, key) => {
 		if (!key.escape) return;
 
+		if (trustReview !== null) {
+			setTrustReview(null);
+			return;
+		}
 		if (pendingPermission !== null) {
 			handlePermissionDecision('deny');
 			return;
@@ -255,6 +286,7 @@ export function App({
 		if (
 			status === 'configuring' ||
 			status === 'selecting-model' ||
+			status === 'editing-provider' ||
 			status === 'selecting-session' ||
 			status === 'managing-mcp'
 		) {
@@ -269,6 +301,7 @@ export function App({
 			if (trimmed === '' || status === 'running') return;
 
 			setPromptHistory((prev) => appendPromptHistory(trimmed, prev));
+			setSessionPrompts((prev) => [...prev, trimmed]);
 			setCurrentPrompt('');
 
 			// --- Slash commands & /<skill> invocation ---
@@ -287,63 +320,36 @@ export function App({
 						setStatus('configuring');
 						return;
 
-					case 'model': {
-						if (cmd.modelId !== undefined) {
-							const config = loadConfig();
-							if (config.activeProvider === null) {
-								appendNotice(trimmed, 'No active provider. Run /config first.');
-								return;
-							}
-							setProviderModel(config.activeProvider, cmd.modelId, {
-								saveAsCustom: true,
-							});
-							refreshModelSummary();
-							appendNotice(
-								trimmed,
-								`Switched active model to "${config.activeProvider}/${cmd.modelId}" (saved locally).`,
-							);
+					case 'model':
+						if (cmd.modelId === undefined) {
+							setPickerQuery('');
+							setStatus('selecting-model');
 							return;
 						}
-						setStatus('selecting-model');
+						appendNotice(trimmed, (await switchModel(cmd.modelId)).message);
+						refreshModelSummary();
 						return;
-					}
 
-					case 'effort': {
-						if (cmd.level === undefined) {
-							const activeName = modelSummary.providerId ?? 'none';
-							const statusNote = modelSummary.providerId
-								? modelSummary.supportsEffort
-									? `active for "${activeName}"`
-									: `not applicable for "${activeName}" (uses model default)`
-								: 'no active provider yet';
-							appendNotice(
-								trimmed,
-								`Current reasoning effort: ${effort} (${statusNote}).\n` +
-									`Usage: /effort auto | low | medium | high\n` +
-									`Supported natively on: Anthropic, OpenAI, Google Gemini, Google Vertex AI.`,
-							);
-							return;
-						}
+					case 'provider':
+						setStatus('editing-provider');
+						return;
 
-						const parsed = ReasoningEffortSchema.safeParse(cmd.level);
-						if (!parsed.success) {
-							appendNotice(
-								trimmed,
-								`Invalid effort "${cmd.level}". Choose one of: auto, low, medium, high.`,
-							);
-							return;
-						}
-
-						setReasoningEffort(parsed.data);
-						setEffort(parsed.data);
-						const applicability =
-							modelSummary.providerId && !modelSummary.supportsEffort
-								? `\nNote: "${modelSummary.providerId}" (openai-compatible) ignores effort settings and uses its own default.`
-								: '';
-						appendNotice(
-							trimmed,
-							`Reasoning effort set to "${parsed.data}" (saved to ~/.astra/config.json).${applicability}`,
-						);
+					case 'shared': {
+						const res = await runSharedCommand(cmd.name, cmd.args, {
+							cwd,
+							permissions: agent.permissions,
+							usage: sessionUsage,
+							sessionId,
+							planMode,
+							hasSummary: compactedSummary !== undefined,
+							undoCount: agent.checkpoints.getCount(),
+							mcpStatuses,
+							skillCount: skills.length,
+						});
+						appendNotice(trimmed, res.message);
+						setEffort(getReasoningEffort());
+						refreshModelSummary();
+						if (res.reloadMcp) await reloadMcp();
 						return;
 					}
 
@@ -446,46 +452,6 @@ export function App({
 						startFreshSession();
 						return;
 
-					case 'usage': {
-						const costUsd = estimateCostUsd(
-							modelSummary.modelId,
-							sessionUsage,
-							modelSummary.providerId,
-						);
-						const costText = formatCostUsd(costUsd);
-						appendNotice(
-							trimmed,
-							[
-								'Session Token Usage:',
-								`- Session ID: ${sessionId.slice(0, 8)}`,
-								`- Turns: ${sessionUsage.turns}`,
-								`- Input tokens: ${sessionUsage.inputTokens.toLocaleString()}`,
-								`- Output tokens: ${sessionUsage.outputTokens.toLocaleString()}`,
-								`- Total tokens: ${sessionUsage.totalTokens.toLocaleString()}`,
-								...(costText ? [`- Estimated cost: ${costText}`] : []),
-								...(planMode ? ['- Plan mode: ON (read-only)'] : []),
-								...(compactedSummary ? ['- Context: compacted working memory active'] : []),
-							].join('\n'),
-						);
-						return;
-					}
-
-					case 'permissions': {
-						if (cmd.reset) {
-							agent.permissions.resetSession();
-							appendNotice(trimmed, 'Cleared all session-approved tool permissions.');
-							return;
-						}
-						const allowed = agent.permissions.getSessionAllowed();
-						appendNotice(
-							trimmed,
-							allowed.length === 0
-								? 'No tools are currently session-approved. Use `/permissions reset` to clear after approving.'
-								: `Session-approved tools: ${allowed.join(', ')}\nRun \`/permissions reset\` to clear.`,
-						);
-						return;
-					}
-
 					case 'undo': {
 						const undone = agent.checkpoints.undoLast();
 						if (!undone) {
@@ -509,6 +475,10 @@ export function App({
 						appendNotice(trimmed, lines.join('\n'));
 						return;
 					}
+
+					case 'copy':
+						appendNotice(trimmed, runCopyCommand(history, cmd.target, (data) => stdout.write(data)));
+						return;
 
 					case 'diff':
 						appendNotice(trimmed, getWorkspaceGitDiff(cwd));
@@ -641,31 +611,6 @@ export function App({
 						return;
 					}
 
-					case 'status': {
-						const connectedMcp = mcpStatuses.filter((s) => s.state === 'connected');
-						const totalMcpTools = connectedMcp.reduce((sum, s) => sum + s.toolCount, 0);
-						appendNotice(
-							trimmed,
-							[
-								'Astra Workspace Status:',
-								`- Model: ${modelSummary.providerId && modelSummary.modelId ? `${modelSummary.providerId}/${modelSummary.modelId}` : 'unconfigured (run /config)'}`,
-								...(modelSummary.vertexProject || modelSummary.vertexLocation
-									? [
-											`- Vertex GCP: project=${modelSummary.vertexProject ?? '(unset)'}, location=${modelSummary.vertexLocation ?? 'global'} (Google ADC)`,
-										]
-									: []),
-								`- Reasoning effort: ${modelSummary.supportsEffort ? effort : 'n/a (uses model default)'}`,
-								`- Workspace: ${cwd}`,
-								`- Session: ${sessionId.slice(0, 8)} (${sessionUsage.turns} turns, ${sessionUsage.totalTokens.toLocaleString()} tokens)`,
-								`- Context: ${compactedSummary ? 'compacted working memory active' : 'standard'}`,
-								`- Undo checkpoints: ${agent.checkpoints.getCount()}`,
-								`- MCP connectors: ${connectedMcp.length}/${mcpStatuses.length} connected (${totalMcpTools} tools)`,
-								`- Skills loaded: ${skills.length}`,
-							].join('\n'),
-						);
-						return;
-					}
-
 					case 'compact': {
 						const realTurns = history.filter((t) => !t.isSystemNotice);
 						if (realTurns.length === 0) {
@@ -683,23 +628,17 @@ export function App({
 						abortRef.current = controller;
 						try {
 							const active = await buildActiveModel();
-							const lowEffort = buildProviderOptions(active.sdkAdapter, 'low');
+							const settings = getRunSettings(active, 'low');
 							const result = await compactConversation(history, active.model, {
 								existingSummary: compactedSummary,
 								focus: cmd.focus,
-								providerOptions: lowEffort.providerOptions,
+								providerOptions: settings.providerOptions,
+								contextWindow: settings.contextWindow,
+								maxOutputTokens: settings.maxOutputTokens,
 								signal: controller.signal,
 							});
 
-							const nextUsage: SessionUsage = result.usage
-								? {
-										inputTokens: sessionUsage.inputTokens + (result.usage.inputTokens ?? 0),
-										outputTokens:
-											sessionUsage.outputTokens + (result.usage.outputTokens ?? 0),
-										totalTokens: sessionUsage.totalTokens + (result.usage.totalTokens ?? 0),
-										turns: sessionUsage.turns,
-									}
-								: sessionUsage;
+							const nextUsage = addToSessionUsage(sessionUsage, result.usage, active, 0);
 
 							const keptNote =
 								result.keptTurns.length > 0
@@ -828,6 +767,16 @@ export function App({
 			setRunStartedAt(Date.now());
 			setLiveTurn(initialNotices);
 
+			// Before printing the result, so the finished turn takes the place of the preview.
+			const removeLiveArea = () => {
+				setPendingPermission(null);
+				setLiveTurn([]);
+				setActivePrompt(null);
+				setActivity(null);
+				setRunStartedAt(null);
+				setStatus(voiceReturnRef.current.active ? 'voice' : 'idle');
+			};
+
 			let active;
 			try {
 				active = await buildActiveModel();
@@ -836,11 +785,8 @@ export function App({
 					err instanceof NotConfiguredError
 						? err.message
 						: `Could not start the model: ${formatAgentError(err)}`;
+				removeLiveArea();
 				appendNotice(trimmed, message);
-				setActivePrompt(null);
-				setActivity(null);
-				setRunStartedAt(null);
-				setStatus('idle');
 				return;
 			}
 
@@ -853,29 +799,24 @@ export function App({
 
 			try {
 				// Auto-compact older turns when approaching context budget instead of silently dropping context
-				if (shouldAutoCompact(workingHistory)) {
+				if (shouldAutoCompact(workingHistory, autoCompactThresholdChars(active.contextWindow))) {
 					setLiveTurn([
 						{
 							type: 'notice',
 							message: 'Auto-compacting earlier turns to stay within context budget…',
 						},
 					]);
-					const lowEffort = buildProviderOptions(active.sdkAdapter, 'low');
+					const settings = getRunSettings(active, 'low');
 					const compacted = await compactConversation(workingHistory, active.model, {
 						existingSummary: workingSummary,
-						providerOptions: lowEffort.providerOptions,
+						providerOptions: settings.providerOptions,
+						contextWindow: settings.contextWindow,
+						maxOutputTokens: settings.maxOutputTokens,
 						signal: controller.signal,
 					});
 					workingSummary = compacted.summary;
 					workingHistory = compacted.keptTurns;
-					if (compacted.usage) {
-						workingUsage = {
-							inputTokens: workingUsage.inputTokens + (compacted.usage.inputTokens ?? 0),
-							outputTokens: workingUsage.outputTokens + (compacted.usage.outputTokens ?? 0),
-							totalTokens: workingUsage.totalTokens + (compacted.usage.totalTokens ?? 0),
-							turns: workingUsage.turns,
-						};
-					}
+					workingUsage = addToSessionUsage(workingUsage, compacted.usage, active, 0);
 					setCompactedSummary(workingSummary);
 					setLiveTurn([
 						{
@@ -885,9 +826,8 @@ export function App({
 					]);
 				}
 
-				const effortMapping = buildProviderOptions(active.sdkAdapter, effort);
-
-				const output = await agent.run(
+				const output = await agent
+					.run(
 					{
 						prompt: promptToSend,
 						conversationHistory: workingHistory,
@@ -895,8 +835,7 @@ export function App({
 						attachments: mentionRes.attachments.length > 0 ? mentionRes.attachments : undefined,
 					},
 					{
-						model: active.model,
-						providerOptions: effortMapping.providerOptions,
+						...getRunSettings(active, effort),
 						mcp: mcpManager,
 						skills,
 						cwd,
@@ -914,31 +853,27 @@ export function App({
 							}),
 						onEvent: (event) => setLiveTurn((prev) => [...prev, event]),
 					},
-				);
+					)
+					.catch((err: unknown) => {
+						const partial = recoverPartialOutput(err);
+						if (!partial) throw err;
+						return partial;
+					});
 
-				const newTurn: ConversationTurn = {
-					id: crypto.randomUUID(),
+				const newTurn = createTurn(output, active, {
 					userPrompt: displayPrompt,
-					agentResponse: output.response,
-					segments:
-						initialNotices.length > 0
-							? [...initialNotices, ...output.segments]
-							: output.segments,
-					usage: output.usage,
-					durationMs: output.durationMs,
-					timestamp: new Date(),
-				};
-
+					notices: initialNotices,
+				});
+				if (output.compactedSummary !== undefined) {
+					// The run summarized everything before it, so earlier turns are covered.
+					workingSummary = output.compactedSummary;
+					workingHistory = [];
+					setCompactedSummary(workingSummary);
+				}
 				const nextHistory = [...workingHistory, newTurn];
-				const nextUsage: SessionUsage = output.usage
-					? {
-							inputTokens: workingUsage.inputTokens + (output.usage.inputTokens ?? 0),
-							outputTokens: workingUsage.outputTokens + (output.usage.outputTokens ?? 0),
-							totalTokens: workingUsage.totalTokens + (output.usage.totalTokens ?? 0),
-							turns: workingUsage.turns + 1,
-						}
-					: { ...workingUsage, turns: workingUsage.turns + 1 };
+				const nextUsage = addToSessionUsage(workingUsage, output.usage, active, 1);
 
+				removeLiveArea();
 				setHistory(nextHistory);
 				setSessionUsage(nextUsage);
 				setWorkspaceFiles(listWorkspaceFiles(cwd));
@@ -963,15 +898,10 @@ export function App({
 					});
 				}
 			} catch (err) {
+				removeLiveArea();
 				appendNotice(trimmed, `⚠ ${formatAgentError(err)}`);
 			} finally {
 				abortRef.current = null;
-				setPendingPermission(null);
-				setLiveTurn([]);
-				setActivePrompt(null);
-				setActivity(null);
-				setRunStartedAt(null);
-				setStatus(voiceReturnRef.current.active ? 'voice' : 'idle');
 			}
 		},
 		[
@@ -980,6 +910,7 @@ export function App({
 			history,
 			compactedSummary,
 			sessionUsage,
+			planMode,
 			modelSummary,
 			effort,
 			mcpStatuses,
@@ -996,120 +927,158 @@ export function App({
 	);
 
 	return (
-		<Box flexDirection="column" paddingX={1}>
+		<Box flexDirection="column">
 			<ResponseView
 				history={history}
 				liveTurn={liveTurn}
 				activePrompt={activePrompt}
 				sessionKey={sessionKey}
 			/>
+			{/* Grows to keep everything after it at the bottom of the terminal */}
+			<Text>{SPACER}</Text>
 
-			{status === 'running' && pendingPermission === null && (
-				<ActivityIndicator activity={activity} startedAt={runStartedAt} />
-			)}
+			<Box flexDirection="column" paddingX={1}>
 
-			{pendingPermission !== null && (
-				<PermissionPrompt
-					request={pendingPermission.request}
-					onDecision={handlePermissionDecision}
-				/>
-			)}
+				{status === 'running' && pendingPermission === null && (
+					<ActivityIndicator activity={activity} startedAt={runStartedAt} />
+				)}
 
-			{status !== 'configuring' &&
-				status !== 'selecting-model' &&
-				status !== 'selecting-session' &&
-				status !== 'managing-mcp' &&
-				status !== 'voice' &&
-				pendingPermission === null && (
-					<PromptInput
-						value={currentPrompt}
-						isDisabled={status === 'running'}
-						promptHistory={promptHistory}
-						skills={skills}
-						workspaceFiles={workspaceFiles}
-						onChange={setCurrentPrompt}
-						onSubmit={handleSubmit}
+				{pendingPermission !== null && (
+					<PermissionPrompt
+						request={pendingPermission.request}
+						onDecision={handlePermissionDecision}
 					/>
 				)}
 
-			{status === 'configuring' && (
-				<ConfigWizard
-					onSaved={(notice) => {
-						refreshModelSummary();
-						if (notice) appendNotice('/config', notice);
-						setStatus('idle');
-					}}
-					onCancel={() => {
-						refreshModelSummary();
-						setStatus('idle');
-					}}
-				/>
-			)}
+				{status !== 'configuring' &&
+					status !== 'selecting-model' &&
+					status !== 'editing-provider' &&
+					trustReview === null &&
+					status !== 'selecting-session' &&
+					status !== 'managing-mcp' &&
+					status !== 'voice' &&
+					pendingPermission === null && (
+						<PromptInput
+							value={currentPrompt}
+							isDisabled={status === 'running'}
+							promptHistory={recallablePrompts}
+							skills={skills}
+							workspaceFiles={workspaceFiles}
+							onChange={setCurrentPrompt}
+							onSubmit={handleSubmit}
+						/>
+					)}
 
-			{status === 'selecting-model' && (
-				<ModelPicker
-					onComplete={(msg) => {
-						refreshModelSummary();
-						appendNotice('/model', msg);
-						setStatus('idle');
-					}}
-				/>
-			)}
+				{status === 'configuring' && (
+					<ConfigWizard
+						onSaved={(notice) => {
+							refreshModelSummary();
+							if (notice) appendNotice('/config', notice);
+							setStatus('idle');
+						}}
+						onCancel={() => {
+							refreshModelSummary();
+							setStatus('idle');
+						}}
+					/>
+				)}
 
-			{status === 'selecting-session' && (
-				<SessionPicker
+				{status === 'selecting-model' && (
+					<ModelPicker
+						initialQuery={pickerQuery}
+						onComplete={(msg) => {
+							refreshModelSummary();
+							appendNotice('/model', msg);
+							setStatus('idle');
+						}}
+					/>
+				)}
+
+				{status === 'editing-provider' && (
+					<ProviderForm
+						onSaved={(id, notice) => {
+							refreshModelSummary();
+							appendNotice('/provider', notice);
+							setPickerQuery(`${id}/`);
+							setStatus('selecting-model');
+						}}
+						onCancel={() => setStatus('idle')}
+					/>
+				)}
+
+				{trustReview !== null && status !== 'running' && (
+					<TrustPrompt
+						trust={trustReview}
+						onDecision={(accepted) => {
+							const { hash } = trustReview;
+							setTrustReview(null);
+							if (!accepted) {
+								appendNotice('/trust', 'Folder not trusted: its MCP servers, hooks and allow rules stay off. Run /trust to review them later.');
+							} else if (trustProject(cwd, hash)) {
+								appendNotice('/trust', 'Folder trusted. If these files change, Astra will ask again.');
+								void reloadMcp();
+							} else {
+								appendNotice('/trust', 'The files changed while you were reviewing them. Run /trust to see the current version.');
+							}
+						}}
+					/>
+				)}
+
+				{status === 'selecting-session' && (
+					<SessionPicker
+						cwd={cwd}
+						currentSessionId={sessionId}
+						onSelectSession={resumeSavedSession}
+						onNewSession={startFreshSession}
+					/>
+				)}
+
+				{status === 'managing-mcp' && (
+					<McpManagerModal
+						cwd={cwd}
+						mcp={mcpManager}
+						statuses={mcpStatuses}
+						onReload={reloadMcp}
+						onDone={(notice) => {
+							if (notice) appendNotice('/mcp', notice);
+							setStatus('idle');
+						}}
+					/>
+				)}
+
+				{status === 'voice' && pendingPermission === null && (
+					<VoiceModePanel
+						onTranscript={(text, autoSpeak) => {
+							voiceSpeakAbortRef.current?.abort();
+							voiceReturnRef.current = { active: true, autoSpeak };
+							setStatus('idle');
+							void handleSubmit(text);
+						}}
+						onExit={() => {
+							voiceSpeakAbortRef.current?.abort();
+							voiceReturnRef.current = { active: false, autoSpeak: false };
+							void closeSharedBrowserSession();
+							setStatus('idle');
+						}}
+					/>
+				)}
+
+				{updateNotice && (
+					<Box marginTop={1}>
+						<Text color="yellow">↑ {updateNotice}</Text>
+					</Box>
+				)}
+
+				<StatusBar
+					model={modelSummary}
+					effort={effort}
+					mcpConnectedCount={mcpStatuses.filter((s) => s.state === 'connected').length}
 					cwd={cwd}
-					currentSessionId={sessionId}
-					onSelectSession={resumeSavedSession}
-					onNewSession={startFreshSession}
+					usage={sessionUsage}
+					status={status}
+					hasSummary={compactedSummary !== undefined}
 				/>
-			)}
-
-			{status === 'managing-mcp' && (
-				<McpManagerModal
-					cwd={cwd}
-					mcp={mcpManager}
-					statuses={mcpStatuses}
-					onReload={reloadMcp}
-					onDone={(notice) => {
-						if (notice) appendNotice('/mcp', notice);
-						setStatus('idle');
-					}}
-				/>
-			)}
-
-			{status === 'voice' && pendingPermission === null && (
-				<VoiceModePanel
-					onTranscript={(text, autoSpeak) => {
-						voiceSpeakAbortRef.current?.abort();
-						voiceReturnRef.current = { active: true, autoSpeak };
-						setStatus('idle');
-						void handleSubmit(text);
-					}}
-					onExit={() => {
-						voiceSpeakAbortRef.current?.abort();
-						voiceReturnRef.current = { active: false, autoSpeak: false };
-						void closeSharedBrowserSession();
-						setStatus('idle');
-					}}
-				/>
-			)}
-
-			{updateNotice && (
-				<Box marginTop={1}>
-					<Text color="yellow">↑ {updateNotice}</Text>
-				</Box>
-			)}
-
-			<StatusBar
-				model={modelSummary}
-				effort={effort}
-				mcpConnectedCount={mcpStatuses.filter((s) => s.state === 'connected').length}
-				cwd={cwd}
-				usage={sessionUsage}
-				status={status}
-				hasSummary={compactedSummary !== undefined}
-			/>
+			</Box>
 		</Box>
 	);
 }

@@ -49,7 +49,7 @@ export const editTool: AstraTool<EditInput> = {
 		} catch (err) {
 			const e = err as NodeJS.ErrnoException;
 			if (e.code === 'ENOENT') return `Error: File not found: ${resolvedPath}`;
-			return `Error reading file "${resolvedPath}": ${e.message}`;
+			return `Error: Could not read "${resolvedPath}": ${e.message}`;
 		}
 
 		// Normalize CRLF match if file uses CRLF while oldString uses LF
@@ -77,7 +77,7 @@ export const editTool: AstraTool<EditInput> = {
 			await writeFile(resolvedPath, updated, { encoding: 'utf-8', signal: ctx.signal });
 		} catch (err) {
 			const e = err as NodeJS.ErrnoException;
-			return `Error writing file "${resolvedPath}": ${e.message}`;
+			return `Error: Could not write "${resolvedPath}": ${e.message}`;
 		}
 
 		const oldLines = oldString.split('\n').length;

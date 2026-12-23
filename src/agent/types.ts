@@ -1,13 +1,14 @@
 // Single source of truth for all shared types across the project.
 // No React or Ink imports here — pure TypeScript only.
 
-import type { LanguageModelUsage } from 'ai';
+import type { LanguageModelUsage, ModelMessage } from 'ai';
 
 export type AppStatus =
 	| 'idle'
 	| 'running'
 	| 'configuring'
 	| 'selecting-model'
+	| 'editing-provider'
 	| 'selecting-session'
 	| 'managing-mcp'
 	| 'voice';
@@ -64,6 +65,12 @@ export interface ConversationTurn {
 	durationMs?: number;
 	timestamp: Date;
 	isSystemNotice?: boolean;
+	/** Exact messages of this turn (prompt, reasoning, tool calls and results), replayed later. */
+	modelMessages?: ModelMessage[];
+	/** "provider/model" that produced `modelMessages`. */
+	modelRef?: string;
+	/** Cost at the price of the model that ran this turn. */
+	costUsd?: number;
 }
 
 export interface AgentInput {
@@ -79,6 +86,12 @@ export interface AgentOutput {
 	durationMs: number;
 	usage?: LanguageModelUsage;
 	aborted?: boolean;
+	messages?: ModelMessage[];
+	/**
+	 * Set when the context filled up mid-run. It covers every earlier turn, so callers
+	 * must store it and drop those turns.
+	 */
+	compactedSummary?: string;
 }
 
 export interface SessionUsage {
@@ -86,4 +99,7 @@ export interface SessionUsage {
 	outputTokens: number;
 	totalTokens: number;
 	turns: number;
+	/** Input tokens served from the provider's prompt cache. */
+	cachedInputTokens?: number;
+	costUsd?: number;
 }

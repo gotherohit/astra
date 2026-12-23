@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { appendPromptHistory, loadPromptHistory } from './promptHistory.js';
+import { appendPromptHistory, loadPromptHistory, orderForRecall } from './promptHistory.js';
 import {
 	deleteSession,
 	getProjectKey,
@@ -23,6 +23,19 @@ describe('storage: promptHistory & per-folder sessions', () => {
 		rmSync(tempRoot, { recursive: true, force: true });
 	});
 
+	test('two open windows keep each other\'s prompts', () => {
+		const file = join(tempRoot, 'shared-history.json');
+		const first = appendPromptHistory('from window one', [], file);
+		appendPromptHistory('from window two', [], file);
+		appendPromptHistory('window one again', first, file);
+		expect(loadPromptHistory(file)).toEqual(['from window one', 'from window two', 'window one again']);
+	});
+
+	test('recall offers the current session first and leaves out commands that end a session', () => {
+		const order = orderForRecall(['old', 'mine 1', 'other', '/model', '/exit', '/clear'], ['mine 1', 'mine 2']);
+		expect(order).toEqual(['old', 'other', '/model', 'mine 1', 'mine 2']);
+	});
+
 	test('promptHistory persists prompts across loads and skips consecutive duplicates', () => {
 		const histFile = join(tempRoot, 'history.json');
 		expect(loadPromptHistory(histFile)).toEqual([]);
@@ -32,6 +45,20 @@ describe('storage: promptHistory & per-folder sessions', () => {
 		appendPromptHistory('  second prompt  ', undefined, histFile);
 
 		expect(loadPromptHistory(histFile)).toEqual(['first prompt', 'second prompt']);
+	});
+
+	test('a tool call saved without any input does not make its session disappear', () => {
+		const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2, turns: 1 };
+		const turn: ConversationTurn = {
+			id: 't1',
+			userPrompt: 'hi',
+			agentResponse: 'done',
+			segments: [{ type: 'tool-call', toolName: 'process', input: undefined }],
+			timestamp: new Date(),
+		};
+		saveSession({ id: 's1', cwd: tempRoot, createdAt: new Date(), usage, turns: [turn] }, tempRoot);
+		expect(listSessions(tempRoot, tempRoot)).toHaveLength(1);
+		expect(loadSession(tempRoot, 's1', tempRoot)?.turns).toHaveLength(1);
 	});
 
 	test('sessions are scoped strictly per workspace folder and round-trip turns + segments + summary', () => {

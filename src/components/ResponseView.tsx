@@ -1,6 +1,9 @@
 import { Box, Static, Text, useStdout } from 'ink';
 import type { ConversationTurn, Segment } from '../agent/types.js';
+import { useRef } from 'react';
 import { Header } from './Header.js';
+import { getNoticeStyle } from '../agent/notices.js';
+import { clipLiveSegments } from './livePreview.js';
 import { MarkdownText } from './MarkdownText.js';
 import { BRAND } from '../theme/brand.js';
 
@@ -14,76 +17,6 @@ interface ResponseViewProps {
 type StaticItem =
 	| { kind: 'header'; id: string }
 	| { kind: 'turn'; id: string; turn: ConversationTurn };
-
-/**
- * Clips live streaming segments so Ink's dynamic render area never exceeds the terminal
- * viewport height (`stdout.rows`), preventing cursor-up clamping that causes the prompt
- * input to jump to the top of the screen when a long response finishes.
- * The full untruncated response is always printed into `<Static>` scrollback upon completion.
- */
-function buildBoundedLiveSegments(
-	liveTurn: Segment[],
-	maxLines: number,
-	cols: number,
-): { segments: Segment[]; clipped: boolean } {
-	if (liveTurn.length === 0) return { segments: [], clipped: false };
-
-	const usableCols = Math.max(40, cols - 8);
-	const countWrappedLines = (text: string): number =>
-		text
-			.split('\n')
-			.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / usableCols)), 0);
-
-	// Walk from the newest segment backward until we hit our line budget
-	const kept: Segment[] = [];
-	let usedLines = 0;
-	let clipped = false;
-
-	for (let i = liveTurn.length - 1; i >= 0; i--) {
-		const seg = liveTurn[i]!;
-		if (seg.type === 'text') {
-			const remaining = Math.max(2, maxLines - usedLines);
-			const lines = seg.text.split('\n');
-			const segWrapped = countWrappedLines(seg.text);
-			if (segWrapped <= remaining) {
-				kept.unshift(seg);
-				usedLines += segWrapped;
-			} else {
-				// Keep the trailing lines that fit inside the remaining viewport budget
-				const tail: string[] = [];
-				let tailWrapped = 0;
-				for (let j = lines.length - 1; j >= 0; j--) {
-					const ln = lines[j]!;
-					const lnRows = Math.max(1, Math.ceil(ln.length / usableCols));
-					if (tail.length > 0 && tailWrapped + lnRows > remaining) break;
-					tail.unshift(ln);
-					tailWrapped += lnRows;
-				}
-				kept.unshift({ type: 'text', text: tail.join('\n') });
-				clipped = true;
-				usedLines = maxLines;
-				if (i > 0) clipped = true;
-				break;
-			}
-		} else {
-			const previewText =
-				seg.type === 'tool-call'
-					? `⚙ ${seg.toolName}(${seg.summary ?? ''})`
-					: seg.type === 'tool-result'
-						? `↳ ${seg.output}`
-						: `ℹ ${seg.message}`;
-			const segRows = countWrappedLines(previewText);
-			if (usedLines + segRows > maxLines && kept.length > 0) {
-				clipped = true;
-				break;
-			}
-			kept.unshift(seg);
-			usedLines += segRows;
-		}
-	}
-
-	return { segments: kept, clipped };
-}
 
 function renderSegment(seg: Segment, index: number, isLiveLast: boolean) {
 	switch (seg.type) {
@@ -173,6 +106,29 @@ function summarizeCompletedWork(segments: Segment[] | undefined): {
 	return { label, toolsText, errorCount, errorLines, notices };
 }
 
+/** The answer of a slash command: quieter than the conversation, which it is not part of. */
+function CommandReply({ turn, isLine }: { turn: ConversationTurn; isLine: boolean }) {
+	if (isLine) {
+		return (
+			<Box paddingLeft={1} marginBottom={1} gap={1}>
+				<Text color={BRAND.orange}>•</Text>
+				<Box flexShrink={0}>
+					<Text color="gray">{turn.userPrompt}</Text>
+				</Box>
+				<Text color="gray" dimColor wrap="wrap">
+					{turn.agentResponse.replaceAll('`', '')}
+				</Text>
+			</Box>
+		);
+	}
+	return (
+		<Box flexDirection="column" borderStyle="round" borderColor="gray" borderDimColor paddingX={1} marginBottom={1}>
+			<Text color={BRAND.orange}>{turn.userPrompt}</Text>
+			<MarkdownText text={turn.agentResponse} />
+		</Box>
+	);
+}
+
 export function ResponseView({
 	history,
 	liveTurn,
@@ -182,18 +138,27 @@ export function ResponseView({
 	const { stdout } = useStdout();
 	const termRows = stdout?.rows ?? 28;
 	const termCols = stdout?.columns ?? 100;
-	// Reserve rows for PromptInput, ActivityIndicator, StatusBar, borders, and margins
-	const maxLiveLines = Math.max(6, Math.min(20, termRows - 12));
+	// Rows for the prompt, activity line, status bar, headings and margins around the preview.
+	const maxLiveRows = Math.max(5, termRows - 17);
 
 	const isActive = activePrompt !== null || liveTurn.length > 0;
-	const liveBounded = isActive
-		? buildBoundedLiveSegments(liveTurn, maxLiveLines, termCols)
-		: { segments: [], clipped: false };
+	const live = clipLiveSegments(liveTurn, maxLiveRows, termCols);
 
-	const staticItems: StaticItem[] = [
-		{ kind: 'header', id: `header-${sessionKey}` },
-		...history.map((turn): StaticItem => ({ kind: 'turn', id: turn.id, turn })),
-	];
+	// <Static> prints items by position, so this list may only grow. The history can shrink
+	// (older turns get summarized), which would otherwise hide the next answer.
+	const printed = useRef<{ sessionKey: number; items: StaticItem[] } | null>(null);
+	if (printed.current?.sessionKey !== sessionKey) {
+		printed.current = { sessionKey, items: [{ kind: 'header', id: `header-${sessionKey}` }] };
+	}
+	const known = new Set(printed.current.items.map((item) => item.id));
+	const added = history.filter((turn) => !known.has(turn.id));
+	if (added.length > 0) {
+		printed.current.items = [
+			...printed.current.items,
+			...added.map((turn): StaticItem => ({ kind: 'turn', id: turn.id, turn })),
+		];
+	}
+	const staticItems = printed.current.items;
 
 	return (
 		<Box flexDirection="column">
@@ -204,6 +169,10 @@ export function ResponseView({
 						return <Header key={item.id} />;
 					}
 					const { turn } = item;
+					const noticeStyle = getNoticeStyle(turn);
+					if (noticeStyle === 'line' || noticeStyle === 'card') {
+						return <CommandReply key={turn.id} turn={turn} isLine={noticeStyle === 'line'} />;
+					}
 					return (
 						<Box
 							key={turn.id}
@@ -296,26 +265,36 @@ export function ResponseView({
 					borderBottom={false}
 				>
 					{activePrompt !== null && (
-						<Box flexDirection="row" gap={1} marginBottom={liveBounded.segments.length > 0 ? 1 : 0}>
+						<Box flexDirection="row" gap={1} marginBottom={live.segments.length > 0 ? 1 : 0}>
 							<Text color={BRAND.orangeBright} bold>
 								You:
 							</Text>
 							<Text wrap="truncate-end">{activePrompt.replace(/\s+/g, ' ')}</Text>
 						</Box>
 					)}
-					{liveBounded.segments.length > 0 && (
+					{live.segments.length > 0 && (
 						<Box flexDirection="column">
 							<Text color={BRAND.blueBright} bold>
 								Astra:
 							</Text>
-							{liveBounded.clipped && (
+							{live.clipped && (
 								<Text color="gray" dimColor>
-									… (streaming — full response appears cleanly when complete)
+									… (showing the latest lines; the full answer appears when it is complete)
 								</Text>
 							)}
-							{liveBounded.segments.map((seg, i) =>
-								renderSegment(seg, i, i === liveBounded.segments.length - 1),
-							)}
+							{/* A fixed height once clipped, so the screen scrolls smoothly instead of jumping. */}
+							<Box
+								flexDirection="column"
+								justifyContent="flex-end"
+								overflowY="hidden"
+								{...(live.clipped ? { height: maxLiveRows } : {})}
+							>
+								<Box flexDirection="column" flexShrink={0}>
+									{live.segments.map((seg, i) =>
+										renderSegment(seg, i, i === live.segments.length - 1),
+									)}
+								</Box>
+							</Box>
 						</Box>
 					)}
 				</Box>

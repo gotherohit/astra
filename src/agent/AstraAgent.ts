@@ -6,6 +6,9 @@ import {
 	type LanguageModelUsage,
 } from 'ai';
 import type { AgentInput, AgentOutput, AgentEvent, AgentActivity, Segment } from './types.js';
+import type { SandboxMode } from '../config/config.js';
+import { getSandboxSupport } from './sandbox.js';
+import { isSandboxedCall } from './tools/bash.js';
 import { buildSystemPrompt } from './systemPrompt.js';
 import {
 	buildModelTools,
@@ -15,11 +18,22 @@ import {
 	type RichToolOutput,
 	type ToolContext,
 } from './tools/index.js';
-import { PermissionManager, type PermissionPromptHandler } from './permissions.js';
+import {
+	PermissionManager,
+	type PermissionPromptHandler,
+	type ToolPermissionCheck,
+} from './permissions.js';
 import { CheckpointManager } from './checkpoints.js';
-import { buildBoundedMessages, truncateForModel } from './context.js';
+import {
+	buildBoundedMessages,
+	clearOldToolOutputs,
+	compactRunningTask,
+	historyBudgetChars,
+	measureChars,
+	truncateForModel,
+} from './context.js';
 import type { StreamProviderOptions } from './effort.js';
-import { isUnsupportedProviderOptionError } from './errors.js';
+import { AgentRunError, isContextOverflowError, isUnsupportedProviderOptionError } from './errors.js';
 import type { McpManager } from '../mcp/manager.js';
 import type { SkillInfo } from '../skills/index.js';
 
@@ -37,9 +51,27 @@ export interface RunOptions {
 	system?: string;
 	maxSteps?: number;
 	planMode?: boolean;
+	/** "provider/model", used to replay earlier turns correctly. */
+	modelRef?: string;
+	/** Drop provider-specific parts when replaying earlier turns. */
+	portableReplay?: boolean;
+	contextWindow?: number;
+	maxOutputTokens?: number;
+	/** Mark prompt-cache breakpoints (Anthropic-format APIs need them set explicitly). */
+	cacheBreakpoints?: boolean;
+	sandbox?: SandboxMode;
 }
 
-const DEFAULT_MAX_STEPS = 50;
+export const DEFAULT_MAX_STEPS = 200;
+const DEFAULT_CONTEXT_WINDOW = 128_000;
+/** Shrink the conversation once a request would fill this share of the model's window. */
+const CONTEXT_FULL_SHARE = 0.8;
+const CHARS_PER_TOKEN = 4;
+/** Built-in tool descriptions and schemas, sent with every request. */
+const TOOL_SCHEMA_CHARS = 16_000;
+/** Identical back-to-back calls allowed before the model is told it is going in circles. */
+const MAX_REPEATED_CALLS = 3;
+const CACHE_POINT = { anthropic: { cacheControl: { type: 'ephemeral' } } } as const;
 const MAX_EVENT_PREVIEW = 240;
 
 type ToolCallItem = Awaited<ReturnType<typeof streamText>['toolCalls']>[number];
@@ -49,6 +81,7 @@ interface StepResult {
 	toolCalls: ToolCallItem[];
 	usage: LanguageModelUsage;
 	responseMessages: ModelMessage[];
+	finishReason?: string;
 }
 
 function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -110,10 +143,13 @@ export class AstraAgent {
 
 		const result = streamText({
 			model: options.model,
-			system: systemPrompt,
-			messages,
+			system: options.cacheBreakpoints
+				? { role: 'system', content: systemPrompt, providerOptions: CACHE_POINT }
+				: systemPrompt,
+			messages: options.cacheBreakpoints ? withCachePoints(messages) : messages,
 			tools: buildModelTools(options.mcp?.getModelTools()),
 			abortSignal: options.signal,
+			...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
 			...(providerOptions !== undefined ? { providerOptions } : {}),
 			// Suppress AI SDK's default console.error dump and capture the real error cleanly
 			onError: ({ error }) => {
@@ -196,6 +232,7 @@ export class AstraAgent {
 			void Promise.resolve(result.toolCalls).catch(() => {});
 			void Promise.resolve(result.usage).catch(() => {});
 			void Promise.resolve(result.responseMessages).catch(() => {});
+			void Promise.resolve(result.finishReason).catch(() => {});
 			throw streamError;
 		}
 
@@ -204,6 +241,7 @@ export class AstraAgent {
 			toolCalls: await result.toolCalls,
 			usage: await result.usage,
 			responseMessages: await result.responseMessages,
+			finishReason: await result.finishReason,
 		};
 	}
 
@@ -219,6 +257,10 @@ export class AstraAgent {
 			name: s.name,
 			description: s.description,
 		}));
+		const sandbox =
+			options.sandbox && options.sandbox !== 'off' && getSandboxSupport().available
+				? options.sandbox
+				: 'off';
 		const systemPrompt =
 			options.system ??
 			buildSystemPrompt({
@@ -226,15 +268,24 @@ export class AstraAgent {
 				planMode: options.planMode,
 				connectedMcpServers,
 				availableSkills,
+				sandbox,
 			});
+		const contextWindow = options.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
 
-		const messages = buildBoundedMessages(input.conversationHistory, input.prompt, {
+		let messages = buildBoundedMessages(input.conversationHistory, input.prompt, {
 			compactedSummary: input.compactedSummary,
 			attachments: input.attachments,
+			maxChars: historyBudgetChars(contextWindow),
+			modelRef: options.modelRef,
+			portable: options.portableReplay,
 		});
+		let turnStart = messages.length - 1;
+		let compactedSummary: string | undefined;
 
 		const segments: Segment[] = [];
+		let stepText = '';
 		const pushToken = (delta: string) => {
+			stepText += delta;
 			const last = segments[segments.length - 1];
 			if (last !== undefined && last.type === 'text') {
 				last.text += delta;
@@ -249,25 +300,66 @@ export class AstraAgent {
 		};
 
 		let usage: LanguageModelUsage | undefined;
+		const countUsage = (extra: LanguageModelUsage | undefined) => {
+			if (extra) usage = usage === undefined ? extra : addUsage(usage, extra);
+		};
 		let lastText = '';
 		let activeProviderOptions = options.providerOptions;
-		this.checkpoints.beginTurn(input.prompt);
 
-		try {
-			for (let stepNum = 0; stepNum < maxSteps; stepNum++) {
-				if (options.signal?.aborted) {
-					return {
-						response: lastText || '(Cancelled by user.)',
-						segments,
-						durationMs: Date.now() - startTime,
-						usage,
-						aborted: true,
-					};
-				}
+		const finish = (response: string, extra: Partial<AgentOutput> = {}): AgentOutput => ({
+			response,
+			segments,
+			durationMs: Date.now() - startTime,
+			usage,
+			messages: messages.slice(turnStart),
+			...(compactedSummary !== undefined ? { compactedSummary } : {}),
+			...extra,
+		});
 
-				let step: StepResult;
+		// ---- Context size ----
+		const overheadChars =
+			systemPrompt.length + measureChars(options.mcp?.getModelTools() ?? {}) + TOOL_SCHEMA_CHARS;
+		/** Real tokens per estimated token, learned from the provider's own count. */
+		let calibration = 1;
+		const estimateRequestTokens = () =>
+			((measureChars(messages) + overheadChars) / CHARS_PER_TOKEN) * calibration;
+
+		const shrinkContext = async (force: boolean): Promise<void> => {
+			const limit = contextWindow * CONTEXT_FULL_SHARE;
+			if (!force && estimateRequestTokens() < limit) return;
+			const quarterWindow = contextWindow * 0.25 * CHARS_PER_TOKEN;
+			messages = clearOldToolOutputs(messages, quarterWindow);
+			if (!force && estimateRequestTokens() < limit * 0.75) {
+				pushEvent({ type: 'notice', message: 'Context was filling up — cleared old tool output.' });
+				return;
+			}
+			options.onActivity?.({
+				phase: 'connecting',
+				step: 0,
+				detail: 'Context is nearly full — summarizing earlier work…',
+			});
+			const compacted = await compactRunningTask(messages, turnStart, quarterWindow, options.model, {
+				providerOptions: activeProviderOptions,
+				signal: options.signal,
+				contextWindow,
+				maxOutputTokens: options.maxOutputTokens,
+			});
+			if (!compacted) return;
+			countUsage(compacted.usage);
+			({ messages, turnStart, summary: compactedSummary } = compacted);
+			pushEvent({
+				type: 'notice',
+				message: 'Context was nearly full — summarized earlier work and continued.',
+			});
+		};
+
+		/** One model call, recovering from the two failures Astra can fix by itself. */
+		const runStep = async (stepNum: number): Promise<StepResult> => {
+			let hasShrunk = false;
+			for (;;) {
+				stepText = '';
 				try {
-					step = await this.step(
+					return await this.step(
 						messages,
 						options,
 						activeProviderOptions,
@@ -276,85 +368,127 @@ export class AstraAgent {
 						pushToken,
 					);
 				} catch (err) {
-					if (
-						activeProviderOptions !== undefined &&
-						isUnsupportedProviderOptionError(err)
-					) {
+					if (activeProviderOptions !== undefined && isUnsupportedProviderOptionError(err)) {
 						activeProviderOptions = undefined;
 						pushEvent({
 							type: 'notice',
 							message:
 								'Reasoning effort is not supported by this model — retrying with model defaults.',
 						});
-						step = await this.step(
-							messages,
-							options,
-							undefined,
-							systemPrompt,
-							stepNum,
-							pushToken,
-						);
+					} else if (!hasShrunk && isContextOverflowError(err)) {
+						hasShrunk = true;
+						await shrinkContext(true);
 					} else {
 						throw err;
 					}
 				}
-				usage = usage === undefined ? step.usage : addUsage(usage, step.usage);
-				if (step.text !== '') {
-					lastText = step.text;
+			}
+		};
+
+		// ---- Tools ----
+		const authorize = (toolName: string, toolInput: unknown) => {
+			const def = getTool(toolName);
+			const isReadOnly = def?.readOnly ?? false;
+			if (options.planMode && !isReadOnly) {
+				return Promise.resolve({
+					allowed: false,
+					reason: `Plan Mode is active (read-only). Tool "${toolName}" is blocked until the user approves the plan.`,
+				});
+			}
+			return this.permissions.authorize(
+				this.describePermission(toolName, toolInput, cwd, sandbox),
+				options.onPermissionRequest,
+			);
+		};
+		const toolCtx: ToolContext = {
+			cwd,
+			signal: options.signal,
+			model: options.model,
+			sandbox,
+			planMode: options.planMode,
+			maxOutputTokens: options.maxOutputTokens,
+			authorize,
+			onUsage: countUsage,
+			onBeforeFileModify: (absPath) => this.checkpoints.recordBeforeWrite(absPath),
+			onProgress: (detail) => {
+				options.onActivity?.({ phase: 'running-tool', toolName: 'subagent', summary: detail });
+			},
+		};
+		let lastCall = '';
+		let repeats = 0;
+		const isStuck = (call: ToolCallItem): boolean => {
+			const signature = `${call.toolName}\0${JSON.stringify(call.input)}`;
+			repeats = signature === lastCall ? repeats + 1 : 0;
+			lastCall = signature;
+			// Polling a background command is meant to look the same every time.
+			return repeats >= MAX_REPEATED_CALLS && call.toolName !== 'process';
+		};
+
+		this.checkpoints.beginTurn(input.prompt);
+		try {
+			for (let stepNum = 0; stepNum < maxSteps; stepNum++) {
+				if (options.signal?.aborted) {
+					return finish(lastText || '(Cancelled by user.)', { aborted: true });
+				}
+
+				await shrinkContext(false);
+				const estimated = (measureChars(messages) + overheadChars) / CHARS_PER_TOKEN;
+				const step = await runStep(stepNum);
+				countUsage(step.usage);
+				if (step.usage?.inputTokens) {
+					calibration = Math.min(3, Math.max(0.5, step.usage.inputTokens / estimated));
+				}
+				if (step.text !== '') lastText = step.text;
+				if (step.finishReason === 'length') {
+					pushEvent({
+						type: 'notice',
+						message: 'The reply was cut off at the model’s output limit. Ask it to continue.',
+					});
 				}
 
 				if (step.toolCalls.length === 0) {
-					return {
-						response: step.text,
-						segments,
-						durationMs: Date.now() - startTime,
-						usage,
-					};
+					messages.push(...step.responseMessages);
+					return finish(step.text);
 				}
 
-				const toolCtx: ToolContext = {
-					cwd,
-					signal: options.signal,
-					model: options.model,
-					onBeforeFileModify: (absPath) => this.checkpoints.recordBeforeWrite(absPath),
-					onProgress: (detail) => {
-						options.onActivity?.({
-							phase: 'running-tool',
-							toolName: 'subagent',
-							summary: detail,
-						});
-					},
-				};
-				const toolResults = await this.executeToolCalls(
-					step.toolCalls,
-					toolCtx,
-					options.onPermissionRequest,
-					pushEvent,
-					options.onActivity,
-					options.mcp,
-					options.planMode ?? false,
-				);
-
-				messages.push(...step.responseMessages);
-				messages.push({ role: 'tool', content: toolResults });
-				pruneOlderToolImages(messages, 2);
+				const toolResults: ToolResultPart[] = [];
+				try {
+					await this.executeToolCalls(step.toolCalls, toolResults, {
+						ctx: toolCtx,
+						authorize,
+						isStuck,
+						emit: pushEvent,
+						onActivity: options.onActivity,
+						mcp: options.mcp,
+					});
+				} finally {
+					// Also when cancelled half-way: the work done so far must stay in the record.
+					const answered = new Set(toolResults.map((r) => r.toolCallId));
+					for (const call of step.toolCalls) {
+						if (answered.has(call.toolCallId)) continue;
+						toolResults.push(
+							buildToolResultPart(
+								call.toolCallId,
+								call.toolName,
+								'Error: Cancelled by the user. It may have partly run, so check before repeating it.',
+							),
+						);
+					}
+					messages.push(...step.responseMessages, { role: 'tool', content: toolResults });
+				}
+				messages = pruneOlderToolImages(messages, 2);
 			}
 
-			return {
-				response: lastText || `(Stopped: reached the ${maxSteps}-step tool limit.)`,
-				segments,
-				durationMs: Date.now() - startTime,
-				usage,
-			};
+			return finish(
+				lastText ||
+					`(Stopped: reached the ${maxSteps}-step tool limit. Say "continue" to go on, or raise maxSteps in ~/.astra/config.json.)`,
+			);
 		} catch (err) {
 			if (options.signal?.aborted || isAbortError(err)) {
-				return {
-					response: lastText || '(Cancelled by user.)',
-					segments,
-					durationMs: Date.now() - startTime,
-					usage,
-					aborted: true,
-				};
+				return finish(stepText || lastText || '(Cancelled by user.)', { aborted: true });
+			}
+			if (segments.some((seg) => seg.type === 'tool-result')) {
+				throw new AgentRunError(err, finish(stepText || lastText));
 			}
 			throw err;
 		} finally {
@@ -362,161 +496,133 @@ export class AstraAgent {
 		}
 	}
 
+	private describePermission(
+		toolName: string,
+		input: unknown,
+		cwd: string,
+		sandbox: SandboxMode,
+	): ToolPermissionCheck {
+		const def = getTool(toolName);
+		return {
+			toolName,
+			// Tools Astra does not define come from MCP servers and always need approval.
+			requiresPermission: def ? (def.requiresPermission ?? false) : true,
+			readOnly: def?.readOnly ?? false,
+			input,
+			summary: describeToolCall(toolName, input),
+			cwd,
+			sandboxed: toolName === 'bash' && isSandboxedCall(input, sandbox),
+		};
+	}
+
 	/**
 	 * Executes a step's tool calls, running consecutive safe read-only calls in parallel
-	 * and running permission-gated or mutating calls sequentially in order.
+	 * and permission-gated or mutating calls in order. Results are added to `results` as
+	 * they arrive, so a cancelled step still reports what finished.
 	 */
 	private async executeToolCalls(
 		calls: ToolCallItem[],
-		ctx: ToolContext,
-		promptHandler: PermissionPromptHandler | undefined,
-		emit: (event: AgentEvent) => void,
-		onActivity?: (activity: AgentActivity) => void,
-		mcp?: McpManager,
-		planMode = false,
-	): Promise<ToolResultPart[]> {
-		const results: ToolResultPart[] = [];
-
-		const canRunInParallel = (call: ToolCallItem): boolean => {
-			const def = getTool(call.toolName);
-			if (def === undefined || !def.parallelSafe) return false;
+		results: ToolResultPart[],
+		run: {
+			ctx: ToolContext;
+			authorize: (toolName: string, input: unknown) => Promise<{ allowed: boolean; reason?: string }>;
+			isStuck: (call: ToolCallItem) => boolean;
+			emit: (event: AgentEvent) => void;
+			onActivity?: (activity: AgentActivity) => void;
+			mcp?: McpManager;
+		},
+	): Promise<void> {
+		const { ctx } = run;
+		const announce = (call: ToolCallItem) => {
 			const summary = describeToolCall(call.toolName, call.input);
-			const needsPrompt =
-				this.permissions.evaluate({
-					toolName: call.toolName,
-					requiresPermission: def.requiresPermission ?? false,
-					readOnly: def.readOnly ?? false,
-					input: call.input,
-					summary,
-					cwd: ctx.cwd,
-				}) !== null;
-			return !needsPrompt;
+			run.emit({ type: 'tool-call', toolName: call.toolName, input: call.input, summary });
+			run.onActivity?.({ phase: 'running-tool', toolName: call.toolName, summary });
+		};
+		const record = (call: ToolCallItem, rich: RichToolOutput) => {
+			run.emit({
+				type: 'tool-result',
+				toolName: call.toolName,
+				output: formatPreview(rich.text),
+				isError: /^Error\b/.test(rich.text),
+				...(rich.images && rich.images.length > 0 ? { images: rich.images } : {}),
+			});
+			results.push(
+				buildToolResultPart(call.toolCallId, call.toolName, truncateForModel(rich.text), rich.images),
+			);
+		};
+		const canRunInParallel = (call: ToolCallItem): boolean =>
+			getTool(call.toolName)?.parallelSafe === true &&
+			this.permissions.evaluate(
+				this.describePermission(call.toolName, call.input, ctx.cwd, ctx.sandbox ?? 'off'),
+			) === null;
+		const stuckResult: RichToolOutput = {
+			text: 'Error: You have made this exact call several times in a row with the same result. Try a different approach, or tell the user what is blocking you.',
 		};
 
 		let i = 0;
 		while (i < calls.length) {
-			if (ctx.signal?.aborted) {
-				const cancelledCall = calls[i]!;
-				results.push({
-					type: 'tool-result',
-					toolCallId: cancelledCall.toolCallId,
-					toolName: cancelledCall.toolName,
-					output: { type: 'text', value: 'Error: Cancelled by user.' },
-				});
-				i++;
-				continue;
-			}
+			if (ctx.signal?.aborted) return;
 
-			// Batch consecutive parallel-safe, pre-authorized calls
 			if (canRunInParallel(calls[i]!)) {
-				const batch: ToolCallItem[] = [];
+				const batch: Array<{ call: ToolCallItem; stuck: boolean }> = [];
 				while (i < calls.length && canRunInParallel(calls[i]!)) {
-					batch.push(calls[i]!);
-					i++;
+					const call = calls[i++]!;
+					batch.push({ call, stuck: run.isStuck(call) });
 				}
-
-				for (const call of batch) {
-					const summary = describeToolCall(call.toolName, call.input);
-					emit({
-						type: 'tool-call',
-						toolName: call.toolName,
-						input: call.input,
-						summary,
-					});
-					onActivity?.({ phase: 'running-tool', toolName: call.toolName, summary });
-				}
-
+				for (const { call } of batch) announce(call);
 				const outputs = await raceWithAbort(
-					Promise.all(batch.map((call) => dispatchRich(call.toolName, call.input, ctx))),
+					Promise.all(
+						batch.map(({ call, stuck }) =>
+							stuck ? stuckResult : dispatchRich(call.toolName, call.input, ctx),
+						),
+					),
 					ctx.signal,
 				);
-
-				for (let j = 0; j < batch.length; j++) {
-					const call = batch[j]!;
-					const rich = outputs[j] ?? { text: '' };
-					const modelOutput = truncateForModel(rich.text);
-					emit({
-						type: 'tool-result',
-						toolName: call.toolName,
-						output: formatPreview(rich.text),
-						isError: rich.text.startsWith('Error:'),
-						...(rich.images && rich.images.length > 0 ? { images: rich.images } : {}),
-					});
-					results.push(buildToolResultPart(call.toolCallId, call.toolName, modelOutput, rich.images));
-				}
+				batch.forEach(({ call }, j) => record(call, outputs[j] ?? { text: '' }));
 				continue;
 			}
 
-			// Sequential execution (permission-gated or mutating)
-			const call = calls[i]!;
-			i++;
-
-			const def = getTool(call.toolName);
-			const summary = describeToolCall(call.toolName, call.input);
-			emit({
-				type: 'tool-call',
-				toolName: call.toolName,
-				input: call.input,
-				summary,
-			});
-			onActivity?.({ phase: 'running-tool', toolName: call.toolName, summary });
-
-			let rich: RichToolOutput;
-			if (planMode && (def === undefined || !def.readOnly)) {
-				rich = {
-					text: `Error: Plan Mode is active (read-only). Tool "${call.toolName}" is blocked until the user approves the plan.`,
-				};
-			} else if (def !== undefined) {
-				const auth = await this.permissions.authorize(
-					{
-						toolName: call.toolName,
-						requiresPermission: def.requiresPermission ?? false,
-						readOnly: def.readOnly ?? false,
-						input: call.input,
-						summary,
-						cwd: ctx.cwd,
-					},
-					promptHandler,
-				);
-				if (!auth.allowed) {
-					rich = { text: `Error: ${auth.reason ?? 'Permission denied.'}` };
-				} else {
-					rich = await raceWithAbort(dispatchRich(call.toolName, call.input, ctx), ctx.signal);
-				}
-			} else if (mcp?.hasTool(call.toolName)) {
-				const auth = await this.permissions.authorize(
-					{
-						toolName: call.toolName,
-						requiresPermission: true,
-						readOnly: false,
-						input: call.input,
-						summary,
-						cwd: ctx.cwd,
-					},
-					promptHandler,
-				);
-				if (!auth.allowed) {
-					rich = { text: `Error: ${auth.reason ?? 'Permission denied.'}` };
-				} else {
-					rich = { text: await mcp.callTool(call.toolName, call.input, ctx.signal) };
-				}
-			} else {
-				rich = await dispatchRich(call.toolName, call.input, ctx);
+			const call = calls[i++]!;
+			announce(call);
+			if (run.isStuck(call)) {
+				record(call, stuckResult);
+				continue;
 			}
-
-			const modelOutput = truncateForModel(rich.text);
-			emit({
-				type: 'tool-result',
-				toolName: call.toolName,
-				output: formatPreview(rich.text),
-				isError: rich.text.startsWith('Error:'),
-				...(rich.images && rich.images.length > 0 ? { images: rich.images } : {}),
-			});
-			results.push(buildToolResultPart(call.toolCallId, call.toolName, modelOutput, rich.images));
+			const isMcp = getTool(call.toolName) === undefined && run.mcp?.hasTool(call.toolName);
+			if (getTool(call.toolName) === undefined && !isMcp) {
+				record(call, { text: `Error: unknown tool "${call.toolName}".` });
+				continue;
+			}
+			const auth = await run.authorize(call.toolName, call.input);
+			if (!auth.allowed) {
+				record(call, { text: `Error: ${auth.reason ?? 'Permission denied.'}` });
+			} else if (isMcp) {
+				record(call, { text: await run.mcp!.callTool(call.toolName, call.input, ctx.signal) });
+			} else {
+				record(call, await raceWithAbort(dispatchRich(call.toolName, call.input, ctx), ctx.signal));
+			}
 		}
-
-		return results;
 	}
+}
+
+/**
+ * Caches the whole conversation so far: one point on the newest message and one on the
+ * previous step, so each request reuses what the last one stored.
+ */
+function withCachePoints(messages: ModelMessage[]): ModelMessage[] {
+	const marked = [...messages];
+	const last = marked.length - 1;
+	let previous = last - 1;
+	while (previous >= 0 && marked[previous]!.role === 'assistant') previous--;
+	for (const index of [last, previous]) {
+		const message = marked[index];
+		if (!message) continue;
+		marked[index] = {
+			...message,
+			providerOptions: { ...message.providerOptions, ...CACHE_POINT },
+		} as ModelMessage;
+	}
+	return marked;
 }
 
 function buildToolResultPart(
@@ -555,30 +661,31 @@ function buildToolResultPart(
  * Keeps only the most recent `keepRecent` multimodal tool-result images in the
  * active agent loop so repeated browser/desktop screenshots don't blow up context.
  */
-function pruneOlderToolImages(messages: ModelMessage[], keepRecent: number): void {
+function pruneOlderToolImages(messages: ModelMessage[], keepRecent: number): ModelMessage[] {
+	const out = [...messages];
 	let seen = 0;
-	for (let m = messages.length - 1; m >= 0; m--) {
-		const msg = messages[m];
-		if (!msg || msg.role !== 'tool' || !Array.isArray(msg.content)) continue;
-		for (let p = msg.content.length - 1; p >= 0; p--) {
-			const part = msg.content[p];
-			if (!part || part.type !== 'tool-result') continue;
-			const out = part.output;
-			if (out.type !== 'content' || !Array.isArray(out.value)) continue;
-			for (let v = out.value.length - 1; v >= 0; v--) {
-				const item = out.value[v];
-				if (item && item.type === 'file') {
-					seen++;
-					if (seen > keepRecent) {
-						out.value[v] = {
-							type: 'text',
-							text: '[earlier screenshot omitted to save context]',
-						};
-					}
+	for (let m = out.length - 1; m >= 0; m--) {
+		const msg = out[m]!;
+		if (msg.role !== 'tool') continue;
+		if (!msg.content.some((p) => p.type === 'tool-result' && p.output.type === 'content')) continue;
+		// Copy before changing: these messages may also belong to the saved history.
+		const content = [...msg.content];
+		for (let p = content.length - 1; p >= 0; p--) {
+			const part = content[p]!;
+			if (part.type !== 'tool-result' || part.output.type !== 'content') continue;
+			const value = [...part.output.value];
+			for (let v = value.length - 1; v >= 0; v--) {
+				if (value[v]!.type !== 'file') continue;
+				seen++;
+				if (seen > keepRecent) {
+					value[v] = { type: 'text', text: '[earlier screenshot omitted to save context]' };
 				}
 			}
+			content[p] = { ...part, output: { ...part.output, value } };
 		}
+		out[m] = { ...msg, content };
 	}
+	return out;
 }
 
 function formatPreview(output: string): string {
@@ -589,10 +696,26 @@ function formatPreview(output: string): string {
 }
 
 function addUsage(a: LanguageModelUsage, b: LanguageModelUsage): LanguageModelUsage {
+	const sum = (x: number | undefined, y: number | undefined) => (x ?? 0) + (y ?? 0);
 	return {
 		...b,
-		inputTokens: (a.inputTokens ?? 0) + (b.inputTokens ?? 0),
-		outputTokens: (a.outputTokens ?? 0) + (b.outputTokens ?? 0),
-		totalTokens: (a.totalTokens ?? 0) + (b.totalTokens ?? 0),
+		inputTokens: sum(a.inputTokens, b.inputTokens),
+		outputTokens: sum(a.outputTokens, b.outputTokens),
+		totalTokens: sum(a.totalTokens, b.totalTokens),
+		inputTokenDetails: {
+			noCacheTokens: sum(a.inputTokenDetails?.noCacheTokens, b.inputTokenDetails?.noCacheTokens),
+			cacheReadTokens: sum(a.inputTokenDetails?.cacheReadTokens, b.inputTokenDetails?.cacheReadTokens),
+			cacheWriteTokens: sum(
+				a.inputTokenDetails?.cacheWriteTokens,
+				b.inputTokenDetails?.cacheWriteTokens,
+			),
+		},
+		outputTokenDetails: {
+			textTokens: sum(a.outputTokenDetails?.textTokens, b.outputTokenDetails?.textTokens),
+			reasoningTokens: sum(
+				a.outputTokenDetails?.reasoningTokens,
+				b.outputTokenDetails?.reasoningTokens,
+			),
+		},
 	};
 }

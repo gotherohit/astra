@@ -3,6 +3,9 @@ import {z} from 'zod';
 import { readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { loadConfig, type AstraConfig, type CustomProvider, type ProviderConfig } from './config.js';
+import { getCatalogModels, type ModelMeta } from './catalog.js';
+import { normalizeBaseUrl } from './baseUrl.js';
 
 // we can import data like json to a variable as well
 import bundledJson from './providers.bundled.json' with {type: 'json'}; 
@@ -27,7 +30,7 @@ const ProviderSchema = z.object({
 	// z.record(k, v) = an object with any number of keys of type k, each value is type v. z.unknown() = any value
 	authConfig: z.record(z.string(), z.unknown()),
 	sdkAdapter: z.enum(['openai', 'anthropic', 'google', 'google-vertex', 'openai-compatible']),
-	baseUrl: z.string().url().optional(),
+	baseUrl: z.url().optional(),
 	models: z.array(z.string()),
 	envVar: z.string(),
 	requiresApiKey: z.boolean(),
@@ -55,8 +58,15 @@ const CacheSchema = z.object({
 // Types derived from schema to be used
 // typeof in typescript returns the type of the runtime object, here when we do typeof ProviderSchema, it return complex zod object with methods like parse, safeParese, refine etc... all additional zod nonsense associate with zod class rather than just data type. for this zod provide a generic utility called z.infer to filter only data type out of it for us
 
-export type ProviderInfo = z.infer<typeof ProviderSchema>;
-export type Registry = z.infer<typeof RegistrySchema>;
+export type ProviderInfo = z.infer<typeof ProviderSchema> & {
+	/** True for providers the user added in ~/.astra/config.json. */
+	custom?: boolean;
+	headers?: Record<string, string>;
+	modelMeta?: Record<string, ModelMeta>;
+};
+export type Registry = Omit<z.infer<typeof RegistrySchema>, 'providers'> & {
+	providers: Record<string, ProviderInfo>;
+};
 
 // ---Defining constants--
 const REGISTRY_URL = 'https://raw.githubusercontent.com/gotherohit/astra/main/src/config/providers.bundled.json';
@@ -70,6 +80,8 @@ const ALLOWED_HOSTS = [
 'api.openai.com',
 'api.anthropic.com',
 'api.deepseek.com',
+'api.z.ai',
+'api.minimax.io',
 'openrouter.ai',
 'huggingface.co',
 'api.groq.com',
@@ -118,6 +130,9 @@ function readCache(): { registry: Registry; ageMs: number}  | null {
 		const cache = CacheSchema.parse(JSON.parse(raw));
 		// new Date(iso).getTime() -> ms since 1970
 		const ageMs = Date.now() - new Date(cache.fetchedAt).getTime();
+		// The cache is a file on disk, so it gets the same host check as a download.
+		validateBaseUrls(cache.registry);
+		if (ageMs < 0) return null;
 
 		return { registry: cache.registry, ageMs };
 	} catch {
@@ -165,7 +180,7 @@ function isNewerThan(candidate: Registry, baseline: Registry): boolean {
 
 // -------- The public loader ---------------
 
-export async function loadRegistry(): Promise<Registry> {
+async function loadBaseRegistry(): Promise<Registry> {
 	const cached = readCache();
 
 	// Only trust cache if it is within TTL AND at least as fresh as the installed bundled registry
@@ -194,34 +209,139 @@ export async function loadRegistry(): Promise<Registry> {
 	return BUNDLED;
 }
 
-const OpenAIModelsResponseSchema = z.object({
+const ADAPTER_BY_API = {
+	openai: 'openai-compatible',
+	'openai-responses': 'openai',
+	anthropic: 'anthropic',
+} as const satisfies Record<CustomProvider['api'], ProviderInfo['sdkAdapter']>;
+
+/**
+ * Adds user-defined providers and base-URL overrides on top of the built-in list.
+ * These come only from the user's own ~/.astra/config.json, never from a project
+ * folder or a download, because a base URL decides where the API key is sent.
+ */
+export function mergeUserProviders(base: Registry, config: AstraConfig): Registry {
+	const providers: Record<string, ProviderInfo> = {};
+	for (const [id, info] of Object.entries(base.providers)) {
+		const override = config.providers[id]?.baseUrl;
+		const url = override ? normalizeBaseUrl(override, info.sdkAdapter) : null;
+		providers[id] = url?.ok ? { ...info, baseUrl: url.url } : info;
+	}
+	for (const [id, custom] of Object.entries(config.customProviders ?? {})) {
+		if (base.providers[id]) continue; // built-in IDs cannot be shadowed
+		const adapter = ADAPTER_BY_API[custom.api];
+		const url = normalizeBaseUrl(custom.baseUrl, adapter);
+		if (!url.ok) continue;
+		providers[id] = {
+			name: custom.name,
+			authSupported: ['apiKey'],
+			authConfig: {},
+			sdkAdapter: adapter,
+			baseUrl: url.url,
+			models: custom.models.map((m) => m.id),
+			envVar: custom.envVar,
+			requiresApiKey: custom.requiresApiKey,
+			addnProviderConfig: {},
+			custom: true,
+			...(custom.headers ? { headers: custom.headers } : {}),
+			modelMeta: Object.fromEntries(custom.models.map(({ id: modelId, ...meta }) => [modelId, meta])),
+		};
+	}
+	return { ...base, providers };
+}
+
+export async function loadRegistry(): Promise<Registry> {
+	return mergeUserProviders(await loadBaseRegistry(), loadConfig());
+}
+
+/** Synchronous view (cache or bundled) for render paths that cannot await. */
+export function getEffectiveRegistry(config: AstraConfig = loadConfig()): Registry {
+	const cached = readCache();
+	const base = cached !== null && !isNewerThan(BUNDLED, cached.registry) ? cached.registry : BUNDLED;
+	return mergeUserProviders(base, config);
+}
+
+export function getModelMeta(
+	providerId: string,
+	modelId: string,
+	info?: ProviderInfo,
+): ModelMeta | undefined {
+	return info?.modelMeta?.[modelId] ?? getCatalogModels(providerId)[modelId];
+}
+
+/** Curated defaults first, then the user's own IDs, then the catalog (newest first). */
+export function listProviderModels(
+	providerId: string,
+	info: ProviderInfo,
+	pc?: ProviderConfig,
+	discovered: string[] = [],
+): string[] {
+	const catalog = Object.entries(getCatalogModels(providerId))
+		.filter(([, meta]) => !meta.deprecated)
+		.sort((a, b) => (b[1].released ?? '').localeCompare(a[1].released ?? ''))
+		.map(([id]) => id);
+	return [
+		...new Set([...info.models, ...(pc?.customModels ?? []), ...discovered, ...catalog]),
+	].filter((m) => m !== '');
+}
+
+const ModelsResponseSchema = z.object({
 	data: z.array(z.object({ id: z.string() })),
 });
 
-/**
- * Best-effort discovery of models exposed by an OpenAI-compatible endpoint
- * (e.g. Ollama at http://localhost:11434/v1/models). Returns [] on any error.
- */
-export async function fetchOpenAICompatibleModels(
-	baseUrl: string,
+export interface ModelDiscovery {
+	ok: boolean;
+	models: string[];
+	/** Human-readable reason when `ok` is false. */
+	error?: string;
+	status?: number;
+}
+
+/** Asks an endpoint for its model list (`GET {baseUrl}/models`); also serves as a connection test. */
+export async function discoverModels(
+	info: Pick<ProviderInfo, 'sdkAdapter' | 'baseUrl' | 'headers'>,
 	apiKey?: string | null,
-): Promise<string[]> {
-	try {
-		const url = `${baseUrl.replace(/\/+$/, '')}/models`;
-		const headers: Record<string, string> = {};
-		if (apiKey) {
+	timeoutMs = 8000,
+): Promise<ModelDiscovery> {
+	if (!info.baseUrl) return { ok: false, models: [], error: 'No base URL.' };
+	const url = `${info.baseUrl.replace(/\/+$/, '')}/models`;
+	const headers: Record<string, string> = { ...info.headers };
+	if (apiKey) {
+		if (info.sdkAdapter === 'anthropic') {
+			headers['x-api-key'] = apiKey;
+			headers['anthropic-version'] = '2023-06-01';
+		} else {
 			headers['Authorization'] = `Bearer ${apiKey}`;
 		}
+	}
+	try {
+		// Never follow a redirect: it could forward the key to another host.
 		const response = await fetch(url, {
 			headers,
-			signal: AbortSignal.timeout(2500),
+			redirect: 'manual',
+			signal: AbortSignal.timeout(timeoutMs),
 		});
-		if (!response.ok) return [];
-		const json = await response.json();
-		const parsed = OpenAIModelsResponseSchema.safeParse(json);
-		if (!parsed.success) return [];
-		return parsed.data.data.map((m) => m.id).filter((id) => id !== '');
-	} catch {
-		return [];
+		if (response.status === 401 || response.status === 403) {
+			return { ok: false, models: [], status: response.status, error: `The endpoint rejected the API key (${response.status}).` };
+		}
+		if (!response.ok) {
+			return {
+				ok: false,
+				models: [],
+				status: response.status,
+				error:
+					response.status === 404
+						? `No model list at ${url} (404). Check the base URL, which often needs to end in /v1.`
+						: `The endpoint answered ${response.status} at ${url}.`,
+			};
+		}
+		const parsed = ModelsResponseSchema.safeParse(await response.json());
+		if (!parsed.success) {
+			return { ok: false, models: [], status: response.status, error: `${url} did not return a model list.` };
+		}
+		return { ok: true, status: response.status, models: parsed.data.data.map((m) => m.id).filter((id) => id !== '') };
+	} catch (err) {
+		const timedOut = err instanceof Error && err.name === 'TimeoutError';
+		return { ok: false, models: [], error: `${timedOut ? 'Timed out' : 'Could not connect'} (${url}).` };
 	}
 }

@@ -92,7 +92,7 @@ export function htmlToText(html: string): string {
 }
 
 const webFetchInputSchema = z.object({
-	url: z.string().url().describe('Public http:// or https:// URL to fetch.'),
+	url: z.url().describe('Public http:// or https:// URL to fetch.'),
 	maxChars: z
 		.number()
 		.int()

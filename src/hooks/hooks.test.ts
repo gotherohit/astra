@@ -35,7 +35,9 @@ describe('Post-Edit / Post-Write Hooks', () => {
 				}),
 				'utf-8',
 			);
-			const cfg = loadHooksConfig(cwd, missingGlobal);
+			// A repository's hooks stay off until the folder is trusted.
+			expect(loadHooksConfig(cwd, missingGlobal, () => false)).toEqual({});
+			const cfg = loadHooksConfig(cwd, missingGlobal, () => true);
 			expect(cfg.postEdit).toHaveLength(1);
 			expect(cfg.postEdit![0]!.match).toBe('*.ts');
 		} finally {
@@ -71,6 +73,7 @@ describe('Post-Edit / Post-Write Hooks', () => {
 
 			const results = await runPostFileHooks('postEdit', 'src/demo.ts', cwd, {
 				globalFile: missingGlobal,
+				isTrusted: () => true,
 			});
 			expect(results).toHaveLength(2);
 			expect(results[0]!.ok).toBe(true);

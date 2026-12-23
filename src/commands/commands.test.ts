@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { filterSlashSuggestions, parseSlashCommand } from './index.js';
+import { COMMAND_CATALOG, filterSlashSuggestions, parseSlashCommand, textToContinue } from './index.js';
 import type { SkillInfo } from '../skills/index.js';
 
 describe('parseSlashCommand', () => {
@@ -15,8 +15,8 @@ describe('parseSlashCommand', () => {
 			kind: 'model',
 			modelId: 'gpt-5.6-custom',
 		});
-		expect(parseSlashCommand('/effort')).toEqual({ kind: 'effort' });
-		expect(parseSlashCommand('/effort low')).toEqual({ kind: 'effort', level: 'low' });
+		expect(parseSlashCommand('/effort')).toEqual({ kind: 'shared', name: 'effort', args: '' });
+		expect(parseSlashCommand('/effort low')).toEqual({ kind: 'shared', name: 'effort', args: 'low' });
 		expect(parseSlashCommand('/mcp')).toEqual({ kind: 'mcp' });
 		expect(parseSlashCommand('/connectors')).toEqual({ kind: 'mcp' });
 		expect(parseSlashCommand('/mcp list')).toEqual({ kind: 'mcp', action: 'list' });
@@ -39,10 +39,12 @@ describe('parseSlashCommand', () => {
 		});
 		expect(parseSlashCommand('/undo')).toEqual({ kind: 'undo' });
 		expect(parseSlashCommand('/diff')).toEqual({ kind: 'diff' });
-		expect(parseSlashCommand('/status')).toEqual({ kind: 'status' });
-		expect(parseSlashCommand('/usage')).toEqual({ kind: 'usage' });
-		expect(parseSlashCommand('/permissions')).toEqual({ kind: 'permissions', reset: false });
-		expect(parseSlashCommand('/permissions reset')).toEqual({ kind: 'permissions', reset: true });
+		expect(parseSlashCommand('/status')).toEqual({ kind: 'shared', name: 'status', args: '' });
+		expect(parseSlashCommand('/usage')).toEqual({ kind: 'shared', name: 'usage', args: '' });
+		expect(parseSlashCommand('/permissions')).toEqual({ kind: 'shared', name: 'permissions', args: '' });
+		expect(parseSlashCommand('/permissions reset')).toEqual({ kind: 'shared', name: 'permissions', args: 'reset' });
+		expect(parseSlashCommand('/provider')).toEqual({ kind: 'provider' });
+		expect(parseSlashCommand('/provider remove acme')).toEqual({ kind: 'shared', name: 'provider', args: 'remove acme' });
 		expect(parseSlashCommand('/plan')).toEqual({ kind: 'plan', action: 'toggle' });
 		expect(parseSlashCommand('/plan on')).toEqual({ kind: 'plan', action: 'on' });
 		expect(parseSlashCommand('/plan off')).toEqual({ kind: 'plan', action: 'off' });
@@ -72,6 +74,37 @@ describe('parseSlashCommand', () => {
 			raw: '/code-review',
 			args: 'check auth.ts',
 		});
+	});
+
+	test('a typed command offers its options, and the command alone comes first', () => {
+		const names = (input: string) => filterSlashSuggestions(input).map((s) => s.command);
+		expect(names('/keys')).toEqual(['/keys', '/keys secure', '/keys plain']);
+		expect(names('/keys ')).toEqual(['/keys', '/keys secure', '/keys plain']);
+		expect(names('/keys s')).toEqual(['/keys secure']);
+		expect(names('/ke')).toContain('/keys');
+		for (const input of ['/keys secure confirm', '/keys x', '/help ', '/review this', 'hello']) {
+			expect(names(input), input).toEqual([]);
+		}
+	});
+
+	test('picking runs a finished command, and otherwise fills in the line', () => {
+		const pick = (input: string, command: string) =>
+			textToContinue(filterSlashSuggestions(input).find((s) => s.command === command)!, input);
+		expect(pick('/ke', '/keys')).toBe('/keys ');
+		expect(pick('/keys', '/keys')).toBeNull();
+		expect(pick('/keys ', '/keys plain')).toBeNull();
+		expect(pick('/ps ', '/ps stop')).toBe('/ps stop ');
+		expect(pick('/memory c', '/memory clear')).toBe('/memory clear ');
+		expect(pick('/he', '/help')).toBeNull();
+	});
+
+	test('every documented choice is offered in the menu', () => {
+		for (const { command, usage, options } of COMMAND_CATALOG) {
+			const words = /\[(.*)\]/.exec(usage)?.[1]?.split('|').map((w) => w.split(' ')[0]!) ?? [];
+			for (const word of words.filter((w) => words.length > 1 && /^[a-z-]+$/.test(w) && w !== 'list')) {
+				expect(options?.map((o) => o.value), `${command} ${word}`).toContain(word);
+			}
+		}
 	});
 
 	test('filterSlashSuggestions returns built-in commands and installed skills ranked by prefix', () => {

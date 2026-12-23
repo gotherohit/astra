@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { parseArgs } from 'node:util';
+import type { ReactElement } from 'react';
 import { PACKAGE_META } from './meta.js';
 
 const CLI_HELP = `${PACKAGE_META.name} v${PACKAGE_META.version}
@@ -10,11 +12,23 @@ Usage:
   astra voice                 Launch the terminal harness directly in Voice Mode
   astra -p "<prompt>"         Run a single one-shot prompt (supports piped stdin)
   astra -p "<prompt>" --yes   One-shot mode with non-destructive tool approval
+      --model, -m <p/model>   Use this model for the run (e.g. deepseek/deepseek-v4-flash)
+      --json                  Print the result as one JSON object
+      --trust-project         Allow this folder's own MCP servers, hooks and rules
   astra --resume, -r          Pick and resume a saved session in the current folder
   astra update                Update to the latest version from npm
-  astra uninstall [--purge]   Uninstall Astra (add --purge to also delete ~/.astra/)
+  astra uninstall [--purge]   Uninstall Astra (add --purge to also delete ~/.astra/, except Astra Live's files)
   astra --version, -v         Show installed version
   astra --help, -h            Show this help message`;
+
+async function runTerminalUi(ui: ReactElement): Promise<void> {
+	const [{ render }, { createBottomPinnedStdout }] = await Promise.all([
+		import('ink'),
+		import('./terminal/bottomPinnedStdout.js'),
+	]);
+	const { waitUntilExit } = render(ui, { stdout: createBottomPinnedStdout(process.stdout) });
+	await waitUntilExit();
+}
 
 async function main() {
 	const args = process.argv.slice(2);
@@ -67,32 +81,42 @@ async function main() {
 	}
 
 	if (first === '-p' || first === '--print' || first === '--prompt') {
-		const allowAllTools = args.includes('--yes') || args.includes('-y');
-		const promptParts = args
-			.slice(1)
-			.filter((a) => a !== '--yes' && a !== '-y');
-		const prompt = promptParts.join(' ').trim();
+		const { values, positionals } = parseArgs({
+			args: args.slice(1),
+			allowPositionals: true,
+			options: {
+				yes: { type: 'boolean', short: 'y' },
+				model: { type: 'string', short: 'm' },
+				json: { type: 'boolean' },
+				'trust-project': { type: 'boolean' },
+			},
+		});
+		const prompt = positionals.join(' ').trim();
 		if (prompt === '') {
 			console.error('Error: Missing prompt text.\nExample: astra -p "Explain src/App.tsx"');
 			process.exitCode = 1;
 			return;
 		}
 		const { runHeadless } = await import('./cli/headless.js');
-		process.exitCode = await runHeadless({ prompt, allowAllTools });
+		process.exitCode = await runHeadless({
+			prompt,
+			allowAllTools: values.yes,
+			model: values.model,
+			json: values.json,
+			trustProject: values['trust-project'],
+		});
 		return;
 	}
 
 	if (first === 'voice') {
-		const [{ render }, { App }] = await Promise.all([import('ink'), import('./App.js')]);
-		const { waitUntilExit } = render(<App openVoiceModeOnStart />);
-		await waitUntilExit();
+		const { App } = await import('./App.js');
+		await runTerminalUi(<App openVoiceModeOnStart />);
 		return;
 	}
 
 	if (first === '--resume' || first === '-r') {
-		const [{ render }, { App }] = await Promise.all([import('ink'), import('./App.js')]);
-		const { waitUntilExit } = render(<App openSessionPickerOnStart />);
-		await waitUntilExit();
+		const { App } = await import('./App.js');
+		await runTerminalUi(<App openSessionPickerOnStart />);
 		return;
 	}
 
@@ -102,9 +126,11 @@ async function main() {
 		return;
 	}
 
-	const [{ render }, { App }] = await Promise.all([import('ink'), import('./App.js')]);
-	const { waitUntilExit } = render(<App />);
-	await waitUntilExit();
+	const { App } = await import('./App.js');
+	await runTerminalUi(<App />);
 }
 
-void main();
+main().catch((err: unknown) => {
+	console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+	process.exitCode = 1;
+});

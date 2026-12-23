@@ -12,7 +12,7 @@ describe('Markdown Session Export', () => {
 			title: 'Refactor Auth',
 			createdAt: new Date('2026-12-17T10:00:00Z'),
 			compactedSummary: 'We migrated auth to JWT.',
-			modelId: 'claude-sonnet-4-5',
+			modelId: 'claude-sonnet-4-6',
 			providerId: 'anthropic',
 			usage: { inputTokens: 10_000, outputTokens: 2_000, totalTokens: 12_000, turns: 1 },
 			turns: [
@@ -39,7 +39,7 @@ describe('Markdown Session Export', () => {
 		});
 
 		expect(md).toContain('# Refactor Auth');
-		expect(md).toContain('anthropic/claude-sonnet-4-5');
+		expect(md).toContain('anthropic/claude-sonnet-4-6');
 		expect(md).toContain('est. $0.060');
 		expect(md).toContain('## Compacted Working Memory');
 		expect(md).toContain('We migrated auth to JWT.');

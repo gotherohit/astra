@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 
@@ -47,8 +47,45 @@ const ProviderConfigSchema = z.object({
 	credentialStorage: CredentialStorageSchema,
 	selectedModel: z.string(),
 	customModels: z.array(z.string()).optional(),
+	/** Overrides the provider's endpoint (company gateway, proxy, or regional host). */
+	baseUrl: z.string().optional(),
 	extraAuthConfig: z.record(z.string(), z.unknown()),
 });
+
+/** Wire format a custom endpoint speaks. */
+export const CustomApiSchema = z.enum(['openai', 'openai-responses', 'anthropic']);
+export type CustomApi = z.infer<typeof CustomApiSchema>;
+
+const CustomModelSchema = z.object({
+	id: z.string().min(1),
+	name: z.string().optional(),
+	context: z.number().positive().optional(),
+	output: z.number().positive().optional(),
+	in: z.number().nonnegative().optional(),
+	out: z.number().nonnegative().optional(),
+	reasoning: z.boolean().optional(),
+});
+
+export const CustomProviderSchema = z.object({
+	name: z.string().min(1),
+	baseUrl: z.string().min(1),
+	api: CustomApiSchema.default('openai'),
+	requiresApiKey: z.boolean().default(true),
+	envVar: z.string().default(''),
+	headers: z.record(z.string(), z.string()).optional(),
+	models: z.array(CustomModelSchema).default([]),
+});
+export type CustomProvider = z.infer<typeof CustomProviderSchema>;
+
+export const PermissionRuleSchema = z.object({
+	tool: z.string().min(1),
+	pattern: z.string().default('*'),
+	effect: z.enum(['allow', 'ask', 'deny']),
+});
+export type PermissionRule = z.infer<typeof PermissionRuleSchema>;
+
+export const SandboxModeSchema = z.enum(['off', 'workspace-write', 'read-only']);
+export type SandboxMode = z.infer<typeof SandboxModeSchema>;
 
 // now complete config schema
 
@@ -59,6 +96,17 @@ const AstraConfigSchema = z.object({
 	reasoningEffort: ReasoningEffortSchema.optional(),
 	voice: VoiceConfigSchema.optional(),
 	providers: z.record(z.string(), ProviderConfigSchema),
+	customProviders: z.record(z.string(), CustomProviderSchema).optional(),
+	/** Most recently used models as "provider/model", newest first. */
+	recentModels: z.array(z.string()).optional(),
+	/** Permission rules, last match wins. */
+	permissions: z.array(PermissionRuleSchema).optional(),
+	sandbox: SandboxModeSchema.optional(),
+	/** Where new API keys are saved: a private file, or the operating system's secure storage. */
+	keyStorage: z.enum(['plain', 'keychain']).optional(),
+	/** Path to the shell used by the bash tool. */
+	shell: z.string().optional(),
+	maxSteps: z.number().int().positive().max(1000).optional(),
 });
 
 // Derive TypeScript schema
@@ -111,12 +159,24 @@ export function loadConfig(file: string = CONFIG_FILE): AstraConfig{
 export function saveConfig(config: AstraConfig, file: string=CONFIG_FILE): void {
 
 	mkdirSync(dirname(file), {recursive: true});
-	writeFileSync(file, JSON.stringify(config, null, 2), 'utf-8');
+	// Write then rename, so a crash or a second Astra window never sees a half-written file.
+	const tmp = `${file}.${process.pid}.tmp`;
+	writeFileSync(tmp, JSON.stringify(config, null, 2), 'utf-8');
+	renameSync(tmp, file);
 }
 
 function resetToDefault(file: string): AstraConfig {
-	saveConfig(DEFAULT_CONFIG, file);
-	return DEFAULT_CONFIG;
+	// A typo in a hand-edited config must not destroy it: keep a copy to recover from.
+	if (existsSync(file)) {
+		try {
+			copyFileSync(file, `${file}.invalid-${Date.now()}.bak`);
+		} catch {
+			// Best effort
+		}
+	}
+	const fresh = structuredClone(DEFAULT_CONFIG);
+	saveConfig(fresh, file);
+	return fresh;
 }
 
 /**
@@ -171,6 +231,51 @@ export function setProviderModel(
 			pc.customModels = [...existing, trimmed];
 		}
 	}
+	touchRecentModel(config, providerId, trimmed);
+	saveConfig(config, file);
+	return config;
+}
+
+const MAX_RECENT_MODELS = 8;
+
+export function touchRecentModel(config: AstraConfig, providerId: string, modelId: string): void {
+	const ref = `${providerId}/${modelId}`;
+	config.recentModels = [ref, ...(config.recentModels ?? []).filter((r) => r !== ref)].slice(
+		0,
+		MAX_RECENT_MODELS,
+	);
+}
+
+/** Makes `providerId/modelId` the active model, creating the provider entry if needed. */
+export function activateModel(
+	providerId: string,
+	modelId: string,
+	options: {
+		saveAsCustom?: boolean;
+		authSelected?: ProviderConfig['authSelected'];
+		extraAuthConfig?: Record<string, unknown>;
+		baseUrl?: string | null;
+		file?: string;
+	} = {},
+): AstraConfig {
+	const model = modelId.trim();
+	if (model === '') throw new Error('Model ID cannot be empty.');
+	const file = options.file ?? CONFIG_FILE;
+	const config = loadConfig(file);
+	const existing = config.providers[providerId];
+	const customModels = [...(existing?.customModels ?? [])];
+	if (options.saveAsCustom && !customModels.includes(model)) customModels.push(model);
+	const baseUrl = options.baseUrl === undefined ? existing?.baseUrl : options.baseUrl || undefined;
+	config.providers[providerId] = {
+		authSelected: options.authSelected ?? existing?.authSelected ?? 'apiKey',
+		credentialStorage: existing?.credentialStorage ?? config.keyStorage ?? 'plain',
+		selectedModel: model,
+		...(customModels.length > 0 ? { customModels } : {}),
+		...(baseUrl ? { baseUrl } : {}),
+		extraAuthConfig: options.extraAuthConfig ?? existing?.extraAuthConfig ?? {},
+	};
+	config.activeProvider = providerId;
+	touchRecentModel(config, providerId, model);
 	saveConfig(config, file);
 	return config;
 }

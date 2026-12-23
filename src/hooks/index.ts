@@ -1,4 +1,5 @@
 import { exec } from 'node:child_process';
+import { isProjectTrusted } from '../config/trust.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -51,9 +52,11 @@ export function matchHookPattern(pattern: string, filePath: string): boolean {
 export function loadHooksConfig(
 	cwd: string,
 	globalFile: string = GLOBAL_HOOKS_FILE,
+	isTrusted: (cwd: string) => boolean = isProjectTrusted,
 ): HooksConfig {
 	const localFile = join(cwd, '.astra', 'hooks.json');
-	const target = existsSync(localFile) ? localFile : existsSync(globalFile) ? globalFile : null;
+	// Hooks run shell commands, so a repository's own hooks need the user's trust first.
+	const target = existsSync(localFile) && isTrusted(cwd) ? localFile : existsSync(globalFile) ? globalFile : null;
 	if (!target) return {};
 	try {
 		const raw = JSON.parse(readFileSync(target, 'utf-8'));
@@ -64,13 +67,31 @@ export function loadHooksConfig(
 	}
 }
 
+/**
+ * Replaces `{file}` with a quoted path. The name comes from the model or the repo, so
+ * a file called `a.ts; rm -rf ~` must reach the command as one plain argument.
+ */
+export function interpolateFile(command: string, filePath: string): string | null {
+	if (!command.includes('{file}')) return command;
+	const isWindows = process.platform === 'win32';
+	// cmd.exe expands %VAR% even inside quotes and has no reliable escape for it.
+	if (isWindows && /["%!\r\n]/.test(filePath)) return null;
+	const quoted = isWindows ? `"${filePath}"` : `'${filePath.replace(/'/g, `'\\''`)}'`;
+	// Accept templates that already quote the placeholder.
+	return command.replace(/"\{file\}"|'\{file\}'|\{file\}/g, () => quoted);
+}
+
 export async function runPostFileHooks(
 	event: HookEvent,
 	filePath: string,
 	cwd: string,
-	options?: { globalFile?: string; signal?: AbortSignal },
+	options?: {
+		globalFile?: string;
+		signal?: AbortSignal;
+		isTrusted?: (cwd: string) => boolean;
+	},
 ): Promise<HookRunResult[]> {
-	const config = loadHooksConfig(cwd, options?.globalFile);
+	const config = loadHooksConfig(cwd, options?.globalFile, options?.isTrusted);
 	const rules = config[event] ?? [];
 	const matching = rules.filter((r) => matchHookPattern(r.match, filePath));
 	if (matching.length === 0) return [];
@@ -78,7 +99,15 @@ export async function runPostFileHooks(
 	const results: HookRunResult[] = [];
 	for (const rule of matching) {
 		if (options?.signal?.aborted) break;
-		const cmd = rule.command.replace(/\{file\}/g, filePath);
+		const cmd = interpolateFile(rule.command, filePath);
+		if (cmd === null) {
+			results.push({
+				command: rule.command,
+				ok: false,
+				output: 'Skipped: this file name contains characters that are unsafe in a Windows command.',
+			});
+			continue;
+		}
 		try {
 			const { stdout, stderr } = await execAsync(cmd, {
 				cwd,

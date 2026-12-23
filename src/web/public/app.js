@@ -24,18 +24,65 @@ const CUSTOM_MODEL = '__custom__';
 const CUSTOM_LOC = '__custom_loc__';
 const THEME_KEY = 'astra_studio_theme';
 
-const SLASH_COMMANDS = [
-  { cmd: '/config', desc: 'Open Settings → Models' },
-  { cmd: '/mcp', desc: 'Open Settings → MCP Connectors' },
-  { cmd: '/skills', desc: 'Open Settings → Agent Skills' },
-  { cmd: '/memory', desc: 'Open Settings → Project Memory' },
-  { cmd: '/plan', desc: 'Toggle read-only Plan Mode' },
-  { cmd: '/export', desc: 'Download session transcript as Markdown' },
-  { cmd: '/diff', desc: 'Inspect workspace git diff' },
-  { cmd: '/undo', desc: 'Revert file edits from the last agent turn' },
-  { cmd: '/compact', desc: 'Compact older turns into structured working memory' },
-  { cmd: '/new', desc: 'Start a fresh session (keeps prior session saved)' },
-];
+// Commands that open a panel here instead of printing text, as they do in the terminal.
+const PANEL_COMMANDS = {
+  '/config': () => openSettingsModal('models'),
+  '/provider': () => openSettingsModal('endpoints'),
+  '/mcp': () => openSettingsModal('mcp'),
+  '/skills': () => openSettingsModal('skills'),
+  '/memory': () => openSettingsModal('memory'),
+  '/model': () => openModelPicker(),
+  '/diff': () => openDiffModal(),
+  '/voice': () => toggleHandsFreeVoiceMode(),
+  '/export': () => handleExportSession(),
+  '/undo': () => handleUndo(),
+  '/update': () => $('checkUpdateBtn').click(),
+  '/resume': () => {
+    $('appShell').classList.remove('sidebar-collapsed');
+    $('sidebar').classList.add('open');
+    showToast('Pick a session from the list on the left');
+  },
+  '/steps': () => {
+    // Only the outer box of a turn; boxes inside a closed one would stay invisible.
+    const boxes = [...document.querySelectorAll('#turnsList details')].filter((d) => !d.parentElement.closest('details'));
+    const last = boxes[boxes.length - 1];
+    if (!last) return showToast('No tool steps recorded in this session yet.');
+    last.open = true;
+    last.scrollIntoView({ block: 'center' });
+  },
+  '/exit': () => showToast('Close this tab, then press Ctrl+C in the terminal that runs "astra ui".'),
+};
+
+// Answered by the server with the same text as in the terminal.
+const SHARED_COMMANDS = new Set([
+  '/permissions', '/trust', '/sandbox', '/lsp', '/ps', '/keys', '/provider', '/effort', '/status', '/usage',
+]);
+
+// ---------- Copying ----------
+
+const COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const CLOSE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
+async function copyText(text, name) {
+  if (!text) return showToast(name === 'code block' ? 'No code block in this session yet' : 'Nothing to copy yet');
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`Copied ${name}`);
+  } catch { showToast('Copy failed'); }
+}
+
+/** The same three choices as /copy in the terminal. */
+function runCopyCommand(target) {
+  const turns = [...(state.snapshot?.session?.turns || [])].reverse();
+  if (target === 'prompt') {
+    return copyText(turns.find((t) => t.noticeStyle !== 'line' && t.noticeStyle !== 'card')?.userPrompt, 'prompt');
+  }
+  if (target === 'code') {
+    const blocks = document.querySelectorAll('#turnsList .msg-assistant:not(.notice) .asst-body > .markdown .code-block code');
+    return copyText(blocks[blocks.length - 1]?.textContent, 'code block');
+  }
+  return copyText(turns.find((t) => !t.isSystemNotice && t.agentResponse)?.agentResponse, 'answer');
+}
 
 // ---------- Theme ----------
 
@@ -828,9 +875,8 @@ function renderSnapshot(snap) {
     renderMemoryList(snap.memories || []);
   }
   const allowed = snap.sessionAllowedTools || [];
-  $('sessionPermsLabel').textContent = allowed.length
-    ? `Allowed for this session: ${allowed.join(', ')}`
-    : 'No tools are currently session-approved';
+  $('sessionPermsLabel').textContent = allowed.length ? allowed.join(', ') : 'Nothing approved yet';
+  renderSafety(snap);
 
   // Update banner
   const upd = snap.updateStatus;
@@ -907,22 +953,38 @@ function renderSnapshot(snap) {
       ? `<div class="msg-attachments">${renderAttachmentsPillsHTML(t.attachments)}</div>`
       : '';
 
+    const dismissBtn = t.isSystemNotice
+      ? `<button type="button" class="icon-mini" data-dismiss-notice="${esc(t.id)}" title="Remove" aria-label="Remove this message">${CLOSE_ICON}</button>`
+      : '';
+    // Command replies are not part of the conversation, so they do not look like a message.
+    if (t.noticeStyle === 'line' || t.noticeStyle === 'card') {
+      return (
+        `<div class="command-reply ${t.noticeStyle}">` +
+          `<code class="command-name">${esc(t.userPrompt)}</code>` +
+          `<div class="markdown">${renderMarkdown(t.agentResponse)}</div>` +
+          dismissBtn +
+        `</div>`
+      );
+    }
+
     const workBoxHtml = renderCompletedWorkBoxHTML(t.segments, t.durationMs);
 
     return (
       `<div class="turn">` +
-        `<div class="msg-user-wrap"><div class="msg-user-col">${attHtml}<div class="msg-user">${esc(t.userPrompt)}</div></div></div>` +
+        `<div class="msg-user-wrap"><div class="msg-user-col">${attHtml}<div class="msg-user">${esc(t.userPrompt)}</div>` +
+          `<button type="button" class="icon-mini" data-copy-prompt="${idx}" title="Copy prompt" aria-label="Copy prompt">${COPY_ICON}</button></div></div>` +
         `<div class="msg-assistant${t.isSystemNotice ? ' notice' : ''}">` +
           `<div class="asst-avatar" aria-hidden="true"><svg viewBox="0 0 64 64"><use href="#astra-emblem" /></svg></div>` +
           `<div class="asst-body">` +
             workBoxHtml +
             `<div class="markdown">${renderMarkdown(t.agentResponse)}</div>` +
             `<div class="turn-foot">` +
-              `<button type="button" class="foot-btn" data-copy-turn="${idx}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Copy</button>` +
+              (t.isSystemNotice ? '' : `<button type="button" class="foot-btn" data-copy-turn="${idx}">${COPY_ICON}Copy</button>`) +
               restoreBtn +
               (metaParts.length ? `<span>${metaParts.join(' · ')}</span>` : '') +
             `</div>` +
           `</div>` +
+          dismissBtn +
         `</div>` +
       `</div>`
     );
@@ -992,6 +1054,10 @@ function showPermissionBanner(perm) {
   $('permAllowSessionBtn').classList.toggle('hidden', isHigh);
   $('permToolName').textContent = perm.toolName;
   $('permSummary').textContent = perm.summary;
+  $('permReason').textContent = perm.reason || '';
+  $('permAllowSessionBtn').textContent = perm.sessionScope
+    ? `Allow for this session: ${perm.sessionScope}`
+    : 'Allow for this session';
   card.dataset.permId = perm.id;
   $('permBanner').classList.remove('hidden');
 }
@@ -1096,6 +1162,7 @@ function connectEvents() {
       if (data.formattedCost !== undefined) state.snapshot.formattedCost = data.formattedCost;
       if (Array.isArray(data.memories)) state.snapshot.memories = data.memories;
       state.snapshot.undoCount = data.undoCount;
+      if (data.safety) state.snapshot.safety = data.safety;
       if (data.checkpoints) state.snapshot.checkpoints = data.checkpoints;
       state.snapshot.sessions = data.sessions;
       if (data.workspaceFiles) state.snapshot.workspaceFiles = data.workspaceFiles;
@@ -1122,6 +1189,191 @@ function connectEvents() {
       showToast('Lost connection to local Astra server. Restart "astra ui" if it exited.');
     }
   };
+}
+
+// ---------- Safety: trust, sandbox, rules, keys, background commands ----------
+
+let dismissedTrustHash = null;
+
+function renderSafety(snap) {
+  const { trust, safety } = snap;
+  if (!trust || !safety) return;
+  $('trustBanner').classList.toggle('hidden', !trust.needsReview || trust.hash === dismissedTrustHash);
+  $('trustDetails').textContent = trust.details.map((d) => `• ${d}`).join('\n');
+  $('trustLabel').textContent = trust.files.length === 0
+    ? 'This folder has no MCP servers, hooks or rules of its own'
+    : `${trust.trusted ? 'Trusted' : 'Not trusted, so these are off'}: ${trust.files.join(', ')}`;
+  $('trustToggleBtn').textContent = trust.trusted ? 'Stop trusting' : 'Review';
+  $('trustToggleBtn').classList.toggle('hidden', trust.files.length === 0);
+
+  const support = safety.sandboxSupport;
+  $('sandboxSelect').disabled = !support.available;
+  $('sandboxSelect').value = safety.sandbox === 'workspace-write' ? 'on' : safety.sandbox;
+  $('sandboxLabel').textContent = support.available
+    ? 'Confined commands run without asking: no network, no access to your keys'
+    : `Not available here. ${support.reason}`;
+  $('lspToggle').checked = safety.lsp;
+
+  const isSecure = safety.keyStorage === 'keychain';
+  $('keyStorageLabel').textContent = isSecure
+    ? 'Encrypted by your operating system'
+    : '~/.astra/astra-cred.json, readable only by your account';
+  $('keyStorageBtn').textContent = isSecure ? 'Move back to file' : 'Encrypt';
+
+  $('rulesList').innerHTML = safety.permissionRules.length === 0
+    ? '<div class="sessions-empty">No rules yet. The last matching rule wins; destructive commands always ask.</div>'
+    : safety.permissionRules.map((rule, i) => (
+        `<div class="list-row"><div class="list-row-info"><div class="list-row-title">${esc(rule.effect)} ${esc(rule.tool)}</div>` +
+        `<div class="list-row-sub wrap">${esc(rule.pattern)}</div></div>` +
+        `<button type="button" class="btn small" data-rule="${i + 1}">Remove</button></div>`
+      )).join('');
+  $('processList').innerHTML = safety.processes.length === 0
+    ? '<div class="sessions-empty">None running</div>'
+    : safety.processes.map((p) => (
+        `<div class="list-row"><div class="list-row-info"><div class="list-row-title">${esc(p.id)} · ${esc(p.status)}</div>` +
+        `<div class="list-row-sub wrap">${esc(p.command)}</div></div>` +
+        (p.isRunning ? `<button type="button" class="btn small danger" data-stop="${esc(p.id)}">Stop</button>` : '') +
+        `</div>`
+      )).join('');
+}
+
+/** Runs a shared command from the Safety tab and shows its answer there. */
+async function safetyCommand(name, args) {
+  try {
+    showSafetyMessage((await post('/api/command', { name, args, silent: true })).message);
+  } catch (err) {
+    showSafetyMessage(err.message);
+  }
+}
+
+function showSafetyMessage(text) {
+  $('safetyMessage').textContent = text.replace(/\*\*|`/g, '');
+  $('safetyMessage').classList.toggle('hidden', !text);
+  $('safetyMessage').scrollIntoView({ block: 'nearest' });
+}
+
+// ---------- Model picker ----------
+
+const picker = { models: [], matches: [], sel: 0 };
+
+async function openModelPicker(query = '') {
+  $('modelSearch').value = query;
+  $('modelList').innerHTML = '<div class="model-empty">Loading models…</div>';
+  openModal('modelModal');
+  $('modelSearch').focus();
+  try {
+    picker.models = (await api('/api/models')).models;
+    renderModelList();
+  } catch (err) {
+    $('modelList').innerHTML = `<div class="model-empty">${esc(err.message)}</div>`;
+  }
+}
+
+function renderModelList() {
+  const query = $('modelSearch').value.trim();
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  picker.matches = picker.models.filter((m) => {
+    const text = `${m.ref} ${m.providerName} ${m.detail}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+  picker.sel = 0;
+  if (picker.matches.length === 0) {
+    $('modelList').innerHTML = `<div class="model-empty">${query
+      ? `No match. Press Enter to use “${esc(query)}” as an exact model ID.`
+      : 'No provider is connected yet.'}</div>`;
+    return;
+  }
+  let group = '';
+  $('modelList').innerHTML = picker.matches.map((m, i) => {
+    const name = m.recent ? 'Recent' : m.providerName;
+    const heading = name === group ? '' : `<div class="model-group">${esc(name)}</div>`;
+    group = name;
+    return `${heading}<button type="button" class="model-row${m.active ? ' active' : ''}${i === 0 ? ' sel' : ''}" role="option" aria-selected="${m.active}" data-idx="${i}">` +
+      `<b>${esc(m.recent ? m.ref : m.modelId)}</b><span>${esc(m.detail)}${m.active ? ' · active' : ''}</span></button>`;
+  }).join('');
+}
+
+function movePickerSelection(delta) {
+  if (picker.matches.length === 0) return;
+  picker.sel = (picker.sel + delta + picker.matches.length) % picker.matches.length;
+  document.querySelectorAll('.model-row').forEach((row, i) => {
+    row.classList.toggle('sel', i === picker.sel);
+    if (i === picker.sel) row.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+async function chooseModel(ref) {
+  if (!ref) return;
+  try {
+    showToast((await post('/api/model', { model: ref })).message);
+    closeModals();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// ---------- Custom URLs ----------
+
+let editingEndpoint = '';
+
+function renderEndpoints() {
+  const list = Object.values(state.configData?.providers || {}).filter((p) => p.custom);
+  $('endpointsList').innerHTML = list.length === 0
+    ? '<div class="sessions-empty">Connect any OpenAI- or Anthropic-compatible server by its base URL: a company gateway, LM Studio, vLLM, or a provider Astra does not list.</div>'
+    : list.map((p) => (
+        `<div class="list-row"><div class="list-row-info"><div class="list-row-title">${esc(p.name)}</div>` +
+        `<div class="list-row-sub">${esc(p.custom.baseUrl)}</div></div><div class="list-row-actions">` +
+        `<button type="button" class="btn small" data-ep-edit="${esc(p.id)}">Edit</button>` +
+        `<button type="button" class="btn small danger" data-ep-del="${esc(p.id)}">Remove</button></div></div>`
+      )).join('');
+}
+
+function fillEndpointForm(id = '') {
+  const p = state.configData?.providers[id]?.custom;
+  editingEndpoint = p ? id : '';
+  $('endpointFormHeading').textContent = p ? `Edit ${p.name}` : 'Add an endpoint';
+  $('epCancelEditBtn').classList.toggle('hidden', !p);
+  $('epName').value = p?.name || '';
+  $('epBaseUrl').value = p?.baseUrl || '';
+  $('epApi').value = p?.api || 'openai';
+  $('epNeedsKey').checked = p?.requiresApiKey ?? true;
+  $('epApiKey').value = '';
+  $('epApiKey').placeholder = p ? 'Leave blank to keep the saved key' : 'Sent only to the base URL above';
+  $('epEnvVar').value = p?.envVar || '';
+  $('epModels').value = p?.models || '';
+  $('epKeyFields').classList.toggle('hidden', !$('epNeedsKey').checked);
+  setEndpointStatus('');
+}
+
+const readEndpointForm = () => ({
+  id: editingEndpoint,
+  name: $('epName').value,
+  baseUrl: $('epBaseUrl').value,
+  api: $('epApi').value,
+  requiresApiKey: $('epNeedsKey').checked,
+  apiKey: $('epApiKey').value,
+  envVar: $('epEnvVar').value,
+  models: $('epModels').value,
+});
+
+function setEndpointStatus(text, kind = '') {
+  $('epStatus').textContent = text;
+  $('epStatus').className = `status-note ${kind}${text ? '' : ' hidden'}`;
+}
+
+async function testEndpoint() {
+  setEndpointStatus('Testing the connection…');
+  try {
+    const res = await post('/api/providers/test', readEndpointForm());
+    if (res.ok) {
+      const names = res.models.slice(0, 5).join(', ');
+      setEndpointStatus(`Connected. ${res.models.length} model${res.models.length === 1 ? '' : 's'} found${names ? `: ${names}${res.models.length > 5 ? ', …' : ''}` : ''}`, 'ok');
+    } else {
+      setEndpointStatus(res.error || 'The test failed.', 'warn');
+    }
+  } catch (err) {
+    setEndpointStatus(err.message, 'warn');
+  }
 }
 
 // ---------- Modals & Settings Tabs ----------
@@ -1152,6 +1404,7 @@ function switchSettingsTab(tab) {
   document.querySelectorAll('.tab-panel').forEach((p) => {
     p.classList.toggle('hidden', p.id !== `tab-${tab}`);
   });
+  showSafetyMessage('');
   if (tab === 'mcp') renderMcpList(state.snapshot?.mcpStatuses || []);
   if (tab === 'skills') renderSkillsList(state.snapshot?.skills || []);
   if (tab === 'memory') renderMemoryList(state.snapshot?.memories || []);
@@ -1171,6 +1424,8 @@ async function openSettingsModal(tab = 'models') {
         : Object.keys(data.providers)[0];
     pSel.value = activePid;
     populateConfigFields(activePid);
+    renderEndpoints();
+    fillEndpointForm();
     $('cfgError').classList.add('hidden');
     $('mcpError').classList.add('hidden');
     $('skillError').classList.add('hidden');
@@ -1230,14 +1485,18 @@ function populateConfigFields(pid) {
       note.textContent = `✓ Environment variable ${prov.envVar} is set (used automatically).`;
       note.classList.add('ok');
     } else if (prov.hasStoredKey) {
-      note.textContent = '✓ API key already stored in ~/.astra/astra-cred.json.';
+      note.textContent = prov.keyStorage === 'keychain'
+        ? '✓ API key saved in secure storage.'
+        : '✓ API key saved in ~/.astra/astra-cred.json.';
       note.classList.add('ok');
     } else {
-      note.textContent = `⚠ No key found yet. Enter a key below or set ${prov.envVar}.`;
+      note.textContent = `⚠ No key found yet. Enter a key below${prov.envVar ? ` or set ${prov.envVar}` : ''}.`;
       note.classList.add('warn');
     }
   }
 
+  $('cfgBaseUrlWrap').classList.toggle('hidden', isVertex || prov.isCustom);
+  $('cfgBaseUrl').value = prov.baseUrl || '';
   $('cfgVertexWrap').classList.toggle('hidden', !isVertex);
   if (isVertex) {
     const adc = data.adc || { detected: false, source: 'none' };
@@ -1470,6 +1729,29 @@ function updateAutocomplete() {
   const caret = input.selectionStart ?? val.length;
   const before = val.slice(0, caret);
 
+  // Once a command is typed ("/keys", "/keys s"), offer its options, as the terminal does.
+  const typed = /^(\/\S+)(?: (\S*))?$/.exec(before.toLowerCase());
+  const chosen = typed && (state.snapshot?.commands || []).find((c) => c.command === typed[1] && c.options);
+  if (chosen) {
+    const option = typed[2] || '';
+    const items = chosen.options
+      .filter((o) => o.value.startsWith(option))
+      .map((o) => ({
+        insert: `${chosen.command} ${o.value}${o.takes ? ' ' : ''}`,
+        label: `${chosen.command} ${o.value}${o.takes ? ` ${o.takes}` : ''}`,
+        desc: o.description,
+      }));
+    // First, so that Enter never picks an option the user did not choose.
+    if (option === '') items.unshift({ insert: chosen.command, label: chosen.command, desc: chosen.withoutOption });
+    if (items.length > 0) {
+      state.popupMode = 'slash';
+      state.popupItems = items;
+      state.popupSel = 0;
+      renderPopup();
+      return;
+    }
+  }
+
   if (/^\/[^\s]*$/.test(before)) {
     const q = before.slice(1).toLowerCase();
     const skillItems = (state.snapshot?.skills || []).map((s) => ({
@@ -1482,14 +1764,16 @@ function updateAutocomplete() {
       label: `/${c.name}`,
       desc: `[cmd · ${c.scope}] ${c.description}`,
     }));
-    const cmdItems = SLASH_COMMANDS.map((c) => ({
-      insert: c.cmd,
-      label: c.cmd,
-      desc: c.desc,
+    const cmdItems = (state.snapshot?.commands || []).map((c) => ({
+      insert: c.options ? `${c.command} ` : c.command,
+      label: c.command,
+      desc: c.description,
+      hasOptions: Boolean(c.options),
     }));
-    const matches = [...cmdItems, ...customCmdItems, ...skillItems].filter((x) =>
-      x.label.slice(1).toLowerCase().includes(q) || x.desc.toLowerCase().includes(q)
-    ).slice(0, 12);
+    const startsWithQuery = (x) => x.label.slice(1).toLowerCase().startsWith(q);
+    const matches = [...cmdItems, ...customCmdItems, ...skillItems]
+      .filter((x) => x.label.slice(1).toLowerCase().includes(q) || x.desc.toLowerCase().includes(q))
+      .sort((a, b) => Number(startsWithQuery(b)) - Number(startsWithQuery(a)));
     if (matches.length > 0) {
       state.popupMode = 'slash';
       state.popupItems = matches;
@@ -1551,6 +1835,7 @@ function applyPopupSelection(idx) {
   autoResizeInput();
   updateSendEnabled();
   input.focus();
+  if (item.hasOptions) updateAutocomplete();
 }
 
 function autoResizeInput() {
@@ -1574,34 +1859,12 @@ async function sendPrompt() {
   closePlusMenu();
 
   if (!hasFiles) {
-    if (raw === '/config') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('models'); return; }
-    if (raw === '/mcp') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('mcp'); return; }
-    if (raw === '/skills') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('skills'); return; }
-    if (raw === '/memory') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openSettingsModal('memory'); return; }
-    if (raw === '/plan' || raw === '/plan on' || raw === '/plan off' || raw === '/plan approve') {
-      input.value = ''; autoResizeInput(); updateSendEnabled();
-      const target = raw === '/plan on' ? true : (raw === '/plan off' || raw === '/plan approve') ? false : !state.snapshot?.planMode;
-      await handleTogglePlanMode(target);
-      return;
-    }
-    if (raw === '/export') { input.value = ''; autoResizeInput(); updateSendEnabled(); handleExportSession(); return; }
-    if (raw === '/voice') { input.value = ''; autoResizeInput(); updateSendEnabled(); toggleHandsFreeVoiceMode(); return; }
-    if (raw === '/diff') { input.value = ''; autoResizeInput(); updateSendEnabled(); void openDiffModal(); return; }
-    if (raw === '/new' || raw === '/clear') {
-      input.value = ''; autoResizeInput(); updateSendEnabled();
-      await api('/api/sessions/new', { method: 'POST' });
-      showToast('Started a new session');
-      return;
-    }
-    if (raw === '/undo') {
-      input.value = ''; autoResizeInput(); updateSendEnabled();
-      await handleUndo();
-      return;
-    }
-    if (raw === '/compact' || raw.startsWith('/compact ')) {
-      const focus = raw.slice('/compact'.length).trim();
-      input.value = ''; autoResizeInput(); updateSendEnabled();
-      await handleCompact(focus);
+    if (raw.startsWith('/') && (await runSlashCommand(raw))) {
+      void post('/api/history', { prompt: raw }).catch(() => {});
+      input.value = '';
+      state.historyIdx = -1;
+      autoResizeInput();
+      updateSendEnabled();
       return;
     }
   }
@@ -1626,6 +1889,90 @@ async function sendPrompt() {
   } catch (err) {
     showToast(err.message);
   }
+}
+
+const post = (path, body = {}) => api(path, { method: 'POST', body: JSON.stringify(body) });
+
+/** Runs a slash command. Returns false when the text should go to the model (skills, custom commands, /plan approve). */
+async function runSlashCommand(raw) {
+  const [head] = raw.split(/\s+/);
+  const name = head.toLowerCase();
+  const args = raw.slice(head.length).trim();
+  const [sub = ''] = args.split(/\s+/);
+  const rest = args.slice(sub.length).trim();
+  try {
+    if (name === '/plan') {
+      const action = sub.toLowerCase();
+      if (action === 'approve') {
+        await handleTogglePlanMode(false);
+        await post('/api/chat', {
+          prompt: 'The user approved your plan and exited Plan Mode. Execute the approved plan now step by step.',
+        });
+        return true;
+      }
+      await handleTogglePlanMode(action === 'on' ? true : action === 'off' ? false : !state.snapshot?.planMode);
+      return true;
+    }
+    if (name === '/new' || name === '/clear') {
+      await post('/api/sessions/new');
+      showToast('Started a new session');
+      return true;
+    }
+    if (name === '/copy') {
+      await runCopyCommand(sub.toLowerCase());
+      return true;
+    }
+    if (name === '/compact') {
+      void handleCompact(args);
+      return true;
+    }
+    if (name === '/help') {
+      await post('/api/command', { name: 'help' });
+      return true;
+    }
+    if (name === '/model' && args) {
+      showToast((await post('/api/model', { model: args })).message);
+      return true;
+    }
+    if (name === '/memory' && (sub === 'add' || sub === 'forget' || sub === 'clear')) {
+      if (sub === 'add') {
+        const sep = rest.indexOf(':');
+        if (sep < 1) throw new Error('Usage: /memory add <key>: <fact or preference>');
+        await post('/api/memory', { key: rest.slice(0, sep).trim(), content: rest.slice(sep + 1).trim() });
+        showToast('Saved project memory');
+      } else {
+        if (sub === 'forget' && !rest) throw new Error('Usage: /memory forget <key>');
+        await api(`/api/memory${sub === 'forget' ? `?key=${encodeURIComponent(rest)}` : ''}`, { method: 'DELETE' });
+        showToast(sub === 'forget' ? `Deleted project memory "${rest}"` : 'Cleared project memories');
+      }
+      return true;
+    }
+    if (name === '/skills' && sub === 'create' && rest) {
+      const res = await post('/api/skills/create', { name: rest });
+      showToast(`Created skill "${res.skill.name}" at ${res.skill.filePath}`);
+      return true;
+    }
+    if ((name === '/skills' || name === '/mcp') && sub === 'reload') {
+      await post(`/api${name}/reload`);
+      showToast('Reloaded');
+      return true;
+    }
+    if (SHARED_COMMANDS.has(name) && (args || !PANEL_COMMANDS[name])) {
+      await post('/api/command', { name: name.slice(1), args });
+      return true;
+    }
+    if (PANEL_COMMANDS[name]) {
+      await PANEL_COMMANDS[name]();
+      return true;
+    }
+  } catch (err) {
+    showToast(err.message);
+    return true;
+  }
+  const own = [...(state.snapshot?.skills || []), ...(state.snapshot?.customCommands || [])];
+  if (own.some((c) => `/${c.name}`.toLowerCase() === name) || !/^\/[a-z][\w-]*$/.test(name)) return false;
+  showToast(`Unknown command "${head}". Type / to browse commands and skills.`);
+  return true;
 }
 
 async function handleUndo() {
@@ -1710,7 +2057,7 @@ $('themeToggleBtn').addEventListener('click', () => {
 });
 
 $('openSettingsBtn').addEventListener('click', () => { $('sidebar').classList.remove('open'); void openSettingsModal('models'); });
-$('modelPillBtn').addEventListener('click', () => void openSettingsModal('models'));
+$('modelPillBtn').addEventListener('click', () => void openModelPicker());
 $('openDiffBtn').addEventListener('click', () => void openDiffModal());
 $('refreshDiffBtn').addEventListener('click', () => void openDiffModal());
 async function handleTogglePlanMode(enabled) {
@@ -2002,14 +2349,16 @@ $('chatScroll').addEventListener('click', async (e) => {
     } catch { showToast('Copy failed'); }
     return;
   }
-  const turnBtn = e.target.closest('[data-copy-turn]');
+  const turnBtn = e.target.closest('[data-copy-turn], [data-copy-prompt]');
   if (turnBtn) {
-    const idx = Number(turnBtn.dataset.copyTurn);
-    const text = state.snapshot?.session?.turns?.[idx]?.agentResponse || '';
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast('Copied response to clipboard');
-    } catch { showToast('Copy failed'); }
+    const isPrompt = turnBtn.dataset.copyPrompt !== undefined;
+    const turn = state.snapshot?.session?.turns?.[Number(turnBtn.dataset.copyPrompt ?? turnBtn.dataset.copyTurn)];
+    await copyText(isPrompt ? turn?.userPrompt : turn?.agentResponse, isPrompt ? 'prompt' : 'answer');
+    return;
+  }
+  const dismissBtn = e.target.closest('[data-dismiss-notice]');
+  if (dismissBtn) {
+    await post('/api/notices/dismiss', { id: dismissBtn.dataset.dismissNotice }).catch((err) => showToast(err.message));
     return;
   }
   const restoreBtn = e.target.closest('[data-restore-ckpt]');
@@ -2020,6 +2369,7 @@ $('chatScroll').addEventListener('click', async (e) => {
 
 // Composer keyboard handling
 $('promptInput').addEventListener('input', () => {
+  state.historyIdx = -1;
   autoResizeInput();
   updateSendEnabled();
   updateAutocomplete();
@@ -2039,7 +2389,9 @@ $('promptInput').addEventListener('keydown', (e) => {
       renderPopup();
       return;
     }
-    if (e.key === 'Tab' || e.key === 'Enter') {
+    const isTypedInFull = state.popupMode === 'slash'
+      && state.popupItems[state.popupSel]?.insert === $('promptInput').value.trim().toLowerCase();
+    if ((e.key === 'Tab' || e.key === 'Enter') && !(e.key === 'Enter' && isTypedInFull)) {
       e.preventDefault();
       applyPopupSelection(state.popupSel);
       return;
@@ -2097,7 +2449,7 @@ $('modalBackdrop').addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    void openSettingsModal('models');
+    void openModelPicker();
     return;
   }
   if (e.altKey && e.key.toLowerCase() === 'n' && !state.snapshot?.isRunning) {
@@ -2114,6 +2466,98 @@ document.addEventListener('keydown', (e) => {
       void api('/api/cancel', { method: 'POST' });
     }
   }
+});
+
+// Model picker
+$('modelSearch').addEventListener('input', renderModelList);
+$('modelSearch').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    movePickerSelection(e.key === 'ArrowDown' ? 1 : -1);
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    void chooseModel(picker.matches[picker.sel]?.ref || e.target.value.trim());
+  }
+});
+$('modelList').addEventListener('click', (e) => {
+  const row = e.target.closest('[data-idx]');
+  if (row) void chooseModel(picker.matches[Number(row.dataset.idx)].ref);
+});
+$('modelConnectBtn').addEventListener('click', () => void openSettingsModal('models'));
+$('modelAddUrlBtn').addEventListener('click', () => void openSettingsModal('endpoints'));
+
+// Custom URLs
+$('epNeedsKey').addEventListener('change', (e) => $('epKeyFields').classList.toggle('hidden', !e.target.checked));
+$('epTestBtn').addEventListener('click', () => void testEndpoint());
+$('epCancelEditBtn').addEventListener('click', () => fillEndpointForm());
+$('endpointForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const saved = await post('/api/providers', readEndpointForm());
+    showToast(`Saved "${saved.id}".${saved.note ? ` ${saved.note}.` : ''} Pick one of its models.`);
+    await openModelPicker(`${saved.id}/`);
+  } catch (err) {
+    setEndpointStatus(err.message, 'warn');
+  }
+});
+$('endpointsList').addEventListener('click', async (e) => {
+  const { epEdit, epDel } = e.target.dataset;
+  if (epEdit) fillEndpointForm(epEdit);
+  if (!epDel || !confirm(`Remove "${epDel}" and its saved key?`)) return;
+  try {
+    await post('/api/providers/delete', { id: epDel });
+    await openSettingsModal('endpoints');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+// Safety
+$('trustDismissBtn').addEventListener('click', () => {
+  dismissedTrustHash = state.snapshot.trust.hash;
+  renderSafety(state.snapshot);
+});
+$('trustAcceptBtn').addEventListener('click', async () => {
+  try {
+    await post('/api/trust', { hash: state.snapshot.trust.hash });
+    showToast('Folder trusted. If these files change, Astra will ask again.');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+$('trustToggleBtn').addEventListener('click', () => {
+  if (state.snapshot.trust.trusted) {
+    void safetyCommand('trust', 'revoke');
+    return;
+  }
+  dismissedTrustHash = null;
+  renderSafety(state.snapshot);
+  closeModals();
+});
+$('sandboxSelect').addEventListener('change', (e) => void safetyCommand('sandbox', e.target.value));
+$('lspToggle').addEventListener('change', (e) => void safetyCommand('lsp', e.target.checked ? 'on' : 'off'));
+$('keyStorageBtn').addEventListener('click', () => {
+  if (state.snapshot.safety.keyStorage === 'keychain') {
+    void safetyCommand('keys', 'plain');
+  } else if (confirm(
+    'Move your API keys into the secure storage of your operating system?\n\n' +
+    'Other tools that read ~/.astra/astra-cred.json will stop finding them. Astra Live is one of them: ' +
+    'you would enter its keys in Astra Live itself or set them as environment variables.\n\n' +
+    'You can move them back at any time.'
+  )) {
+    void safetyCommand('keys', 'secure confirm');
+  }
+});
+$('ruleForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await safetyCommand('permissions', `${$('ruleEffect').value} ${$('ruleTool').value.trim()} ${$('rulePattern').value.trim()}`);
+  $('rulePattern').value = '';
+});
+$('rulesList').addEventListener('click', (e) => {
+  if (e.target.dataset.rule) void safetyCommand('permissions', `remove ${e.target.dataset.rule}`);
+});
+$('processList').addEventListener('click', (e) => {
+  if (e.target.dataset.stop) void safetyCommand('ps', `stop ${e.target.dataset.stop}`);
 });
 
 // Config form
@@ -2134,19 +2578,20 @@ $('configForm').addEventListener('submit', async (e) => {
   const vertexLocation = (isCustomLoc ? $('cfgVertexCustomLoc').value : $('cfgVertexLocation').value).trim();
 
   try {
-    await api('/api/config', {
+    const saved = await api('/api/config', {
       method: 'POST',
       body: JSON.stringify({
         providerId,
         modelId,
         saveAsCustom: isCustom,
         apiKey: $('cfgApiKey').value.trim(),
+        baseUrl: $('cfgBaseUrl').value.trim(),
         vertexProject: $('cfgVertexProject').value.trim(),
         vertexLocation,
       }),
     });
     closeModals();
-    showToast(`Active model: ${providerId}/${modelId}`);
+    showToast(saved.message);
   } catch (err) {
     $('cfgError').textContent = err.message;
     $('cfgError').classList.remove('hidden');

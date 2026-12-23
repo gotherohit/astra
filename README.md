@@ -5,16 +5,19 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
 ## Features
 
 - **Multi-Provider & Custom Models**
-  - Supports **OpenAI**, **Anthropic**, **Google Gemini**, **Google Vertex AI (GCP / ADC)**, **DeepSeek**, **xAI (Grok)**, **Mistral AI**, **Groq**, **OpenRouter**, and local **Ollama** (with automatic `/models` discovery).
+  - Supports **OpenAI**, **Anthropic**, **Google Gemini**, **Google Vertex AI (GCP / ADC)**, **DeepSeek**, **Z.ai (GLM)**, **MiniMax**, **xAI (Grok)**, **Mistral AI**, **Groq**, **OpenRouter**, and local **Ollama** (with automatic `/models` discovery).
+  - **Any other OpenAI- or Anthropic-compatible server by its base URL** (`/provider`, or `Settings → Custom URLs` in Web Studio): company gateways, LM Studio, vLLM, or a provider Astra does not list. See [Custom base URLs](#custom-base-urls).
+  - One searchable model picker across every connected provider (`/model`, or `Ctrl+K` in Web Studio), with context size, price, and recent models first. Switch directly with `/model provider/model`.
   - Curated defaults via a cached registry, plus **local custom model IDs** saved in `~/.astra/config.json` via `/config` or `/model <model-id>` — use any newly released provider model (including Vertex Gemini and Claude-on-Vertex models) without waiting for an online registry update.
-  - Resolves API keys from environment variables first (with an optional user-only credential store at `~/.astra/astra-cred.json`), or authenticates to **Google Cloud Vertex AI** keyless via **Google Application Default Credentials (ADC)** (`gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS`).
+  - Resolves API keys from environment variables first (with an optional user-only credential store at `~/.astra/astra-cred.json`, which `/keys secure` can move into Windows encryption, the macOS Keychain, or the Linux keyring), or authenticates to **Google Cloud Vertex AI** keyless via **Google Application Default Credentials (ADC)** (`gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS`).
 - **Core Agentic Toolset**
   - `read` — Line-numbered file reader with `offset`/`limit` paging.
   - `glob` — Recursive file discovery (ignores `node_modules`, `.git`, `dist` by default).
   - `grep` — Regex search with glob filters, case-insensitive mode, and binary skipping.
   - `write` — Create or overwrite files with automatic parent directory creation.
   - `edit` — Surgical search-and-replace editing with uniqueness checks and optional `replaceAll`.
-  - `bash` — Shell execution with timeout, output caps, exit codes, and cancellation.
+  - `bash` — Shell execution with timeout, output caps, exit codes, cancellation, and `background: true` for dev servers and watchers.
+  - `process` — Lists background commands, reads their new output, or stops them (`/ps` shows them to you).
   - `web_search` — Fast, zero-API-key web search (DuckDuckGo HTML by default, or Tavily/Brave when `TAVILY_API_KEY` / `BRAVE_API_KEY` is set) for researching concepts and discovering URLs without launching a browser.
   - `web_fetch` — Public HTTP/HTTPS page fetcher with HTML-to-text cleanup and SSRF protection blocking local/private network addresses.
   - `browser` — Persistent Chrome/Edge/Chromium automation via `playwright-core` (`navigate`, `snapshot` with numbered `[e1]` element refs, `click`, `type`, `scroll`, `tabs`, `screenshot` returned directly as multimodal images).
@@ -22,14 +25,14 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - `load_skill` — Loads full `SKILL.md` instructions on demand.
   - `project_memory` — Saves, lists, or deletes persistent per-workspace facts and user preferences stored under `~/.astra/memory/`.
   - `delegate_research` — Runs an isolated read-only research subagent (up to 10 steps) so large codebase investigations don't bloat the main context window.
-  - `delegate_task` — Fans out 1–5 independent read-only analysis/research workers concurrently (`Promise.all`) with strict workspace boundary enforcement and optional web access.
+  - `delegate_task` — Fans out 1–5 independent subagents, read-only by default or with `mode: "edit"` for real changes. Edits go through the same permission prompts and `/undo` checkpoints as the main agent.
 - **Plan Mode (`/plan` & Web Studio Toggle)**
   - Toggle read-only **Plan Mode** (`/plan [on|off|approve]` in CLI or the **Plan** button in Web Studio) so Astra inspects code and proposes a step-by-step plan before any mutating tool (`write`, `edit`, `bash`, `browser`, `computer`) is allowed to execute.
 - **Persistent Project Memory (`/memory` & `Settings → Memory`)**
   - Cross-session per-workspace memory stored outside git in `~/.astra/memory/<workspace-hash>.json` and auto-injected into every turn's system prompt.
 - **Custom Slash Commands & Post-Edit Hooks**
   - Drop Markdown prompt templates in `<workspace>/.astra/commands/<name>.md` or `~/.astra/commands/<name>.md` (with `$ARGUMENTS` and `$1`/`$2` expansion) to add reusable `/commands`.
-  - Configure `<workspace>/.astra/hooks.json` (`postEdit` / `postWrite` glob rules) to run formatters, typecheckers, or linters automatically after file changes and feed output back to Astra.
+  - Configure `~/.astra/hooks.json` or `<workspace>/.astra/hooks.json` (`postEdit` / `postWrite` glob rules) to run formatters, typecheckers, or linters automatically after file changes and feed output back to Astra.
 - **Live Cost Estimator (`$`) & Markdown Session Export (`/export`)**
   - Tracks estimated USD spend per model in `/usage` and the Web Studio topbar alongside token count.
   - Export any session (including tool call traces and compacted working memory) to Markdown via `/export` in CLI or the **Export** button in Web Studio.
@@ -47,17 +50,24 @@ An agentic terminal UI harness built with **React + Ink**, **TypeScript (ESM)**,
   - All-in-one single-screen form popups for `/config` and `/mcp` (switch fields with `↑/↓`/`Tab`, cycle options with `←/→`, edit any field freely before saving).
   - Automatic file checkpoints before every `edit`/`write` — revert the last agent turn anytime with `/undo`, inspect changes with `/diff`, or run one-shot scripts with `astra -p "..."`.
 - **Permission & Safety Gate**
-  - Interactive approval prompts (**Allow once**, **Allow for this session**, **Deny**) for mutating/network tools and out-of-workspace file access.
+  - Interactive approval prompts (**Allow once**, **Allow for this session**, **Deny**) for mutating/network tools and out-of-workspace file access. A session approval for a command covers only that kind of command (for example `npm test *`), and the prompt shows exactly what it covers.
+  - **Permission rules** (`/permissions allow bash npm test *`, `deny bash git push *`): the last matching rule wins, and every part of a chained command must be allowed.
+  - **Folder trust** (`/trust`): MCP servers, hooks, and allow rules that come with a repository stay off until you have seen and accepted them, and Astra asks again when they change.
+  - **Command sandbox** (`/sandbox`) on Linux, WSL, and macOS: commands can write only inside the workspace, have no network, and cannot read `~/.astra`. Not available on native Windows.
+  - **Language server checks** (`/lsp on`): after each edit Astra sees the errors your editor would show (TypeScript, Python, Go, Rust).
   - Escalates destructive shell commands and out-of-workspace writes to high risk (never auto-approved by session allow).
   - Fails closed if no approval handler is attached.
 - **Token-Efficient Agent Loop & Session Persistence**
   - Multi-step streaming loop with parallel execution for safe read-only tool batches, live reasoning/tool-prep telemetry, and provider-aware `/effort` controls.
   - Industry-grade `/compact [focus]` (tool-aware structured summarization, sliding-window recent-turn retention, token savings stats, and automatic compaction near context budget).
   - Per-folder session history saved automatically in `~/.astra/sessions/` — resume any past session in a workspace via `/resume` or `astra --resume`, plus persistent Up/Down prompt history in `~/.astra/history.json`.
-  - Automatic loading of workspace instructions (`ASTRA.md`, `CLAUDE.md`, or `GEMINI.md`).
+  - Follow-up questions keep the earlier tool results and reasoning, sized to the model's real context window. Long tasks clear old tool output or summarize themselves mid-run instead of failing.
+  - Prompt caching for Anthropic-format providers and Claude on OpenRouter, with cached tokens priced correctly in `/usage`.
+  - Automatic loading of workspace instructions (`ASTRA.md`, `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md`) from the git root down to the current folder, plus your own `~/.astra/AGENTS.md`.
 - **Built-in Local Web Studio UI (`astra ui`)**
   - Launch a full Dark/Light studio UI in your browser on Windows, macOS, or Linux via `astra ui` (no separate installer or signing required).
-  - Calm Sessions-focused sidebar with unified tabbed **Settings** (**Models** · **MCP** · **Skills** · **Memory** · **Voice** · **General**), a compact fixed-width topbar (**Effort** · **Plan** · **Diff** · **`⋯` Session Actions** [Undo, Compact, Export, Project Memory] · **Live Token & `$` Cost chip**), a single `+` composer menu (`Upload file or image`, `@file`, `/skill`), drag-and-drop & `Ctrl+V` screenshot paste with live preview chips, studio-grade formatted responses (syntax-highlighted code blocks, GFM tables, callouts, checklists) with a **single collapsible `Worked through N steps` box** once done, topbar syntax-colored **Git Diff**, and **per-turn `Restore before this turn`** file rollback.
+  - Calm Sessions-focused sidebar with unified tabbed **Settings** (**Models** · **Custom URLs** · **MCP** · **Skills** · **Memory** · **Safety** · **Voice** · **General**), a compact fixed-width topbar (**Effort** · **Plan** · **Diff** · **`⋯` Session Actions** [Undo, Compact, Export, Project Memory] · **Live Token & `$` Cost chip**), a single `+` composer menu (`Upload file or image`, `@file`, `/skill`), drag-and-drop & `Ctrl+V` screenshot paste with live preview chips, studio-grade formatted responses (syntax-highlighted code blocks, GFM tables, callouts, checklists) with a **single collapsible `Worked through N steps` box** once done, topbar syntax-colored **Git Diff**, and **per-turn `Restore before this turn`** file rollback.
+  - Runs every slash command the terminal has, with the same answers.
   - Shares the exact same `AstraAgent`, `~/.astra/` sessions, providers (incl. GCP Vertex ADC), MCP connectors, skills, checkpoints, and `/compact` as the CLI — and updates in lockstep via `astra update`.
   - Secured strictly on `127.0.0.1` with a per-launch 256-bit auth token (`HttpOnly; SameSite=Strict` cookie) plus Host/Origin checks.
 - **Built-in Update Check, Self-Update & Self-Uninstall**
@@ -96,7 +106,7 @@ Remove Astra either with its built-in uninstaller or directly via your package m
 ```bash
 # Built-in uninstaller (auto-detects npm / pnpm / bun, asks before deleting ~/.astra/)
 astra uninstall
-astra uninstall --purge --yes   # non-interactive removal including ~/.astra/
+astra uninstall --purge --yes   # non-interactive removal including ~/.astra/ (Astra Live's files there are kept)
 
 # Or directly via npm
 npm uninstall -g @gotherohit/astra
@@ -138,6 +148,9 @@ astra ui                    # Launch the local Web Studio UI (127.0.0.1, --port 
 astra voice                 # Launch directly into CLI Voice Mode (or run /voice anytime)
 astra -p "<prompt>"         # One-shot / headless CLI mode (supports piped stdin)
 astra -p "<prompt>" --yes   # One-shot mode allowing non-destructive tools
+astra -p "..." -m deepseek/deepseek-v4-flash   # Use this model for one run
+astra -p "..." --json       # Print the result as one JSON object
+astra -p "..." --trust-project   # Allow this folder's own MCP servers, hooks and rules (CI)
 astra --resume, -r          # Pick and resume a saved session in the current folder
 astra update                # Update @gotherohit/astra to the latest version
 astra uninstall [--purge]   # Uninstall Astra (add --purge to also delete ~/.astra/)
@@ -145,12 +158,29 @@ astra --version             # Show installed version
 astra --help                # Show CLI help
 ```
 
+## Custom Base URLs
+
+A base URL is the address Astra sends requests to, without the last part. Astra adds that part itself, depending on the API format you pick:
+
+| API format | You enter | Astra calls |
+| --- | --- | --- |
+| OpenAI Chat Completions (most common) | `https://api.example.com/v1` | `https://api.example.com/v1/chat/completions` |
+| OpenAI Responses | `https://api.example.com/v1` | `https://api.example.com/v1/responses` |
+| Anthropic Messages | `https://api.example.com/anthropic` | `https://api.example.com/anthropic/v1/messages` |
+
+1. Run `/provider` (or open `Settings → Custom URLs` in Web Studio) and enter a name, the base URL, the API format, and the key if the server needs one. Pasting the full address, including `/chat/completions`, works too.
+2. Astra tests the connection and reads the model list from `<base URL>/models`. If the server has no such list, type the models yourself: `my-model:128000, other-model` (the number is the context size).
+3. The models appear in `/model` as `your-provider/model`.
+
+The key is sent only to that host. Editing the URL to another host asks for the key again. Plain `http://` is accepted only for local and private addresses. To send a built-in provider through a gateway, set **Base URL** in `/config`.
+
 ## Slash Commands & Shortcuts
 
 | Command | Description |
 | --- | --- |
 | `/config` | Interactive provider, model, API key, or GCP Vertex ADC setup |
-| `/model [model-id]` | Switch models or add/save any custom model ID immediately |
+| `/model [provider/model]` | Search and switch models across all connected providers |
+| `/provider [list\|remove <id>]` | Add, edit, or remove a custom provider by its base URL |
 | `/effort [level]` | Set reasoning effort (`auto`, `low`, `medium`, `high`) on supported providers |
 | `/mcp [list\|reload]` | Manage local (stdio) & HTTP/HTTPS MCP connectors (alias: `/connectors`) |
 | `/skills [create <name>\|reload]` | List, create, or reload `SKILL.md` agent skills |
@@ -168,14 +198,21 @@ astra --help                # Show CLI help
 | `/steps` | Expand full intermediate tool steps from the last turn (alias: `/trace`) |
 | `/status` | Show workspace dashboard (model, effort, MCP, skills, checkpoints, usage) |
 | `/usage` | Show session token usage, estimated USD cost, and turn count |
-| `/permissions [reset]` | View or clear session-approved tools |
+| `/permissions [allow\|ask\|deny <tool> <pattern>\|remove <n>\|reset]` | View approvals and manage permission rules |
+| `/trust [accept\|revoke]` | Review and trust this folder's own MCP servers, hooks, and rules |
+| `/sandbox [on\|read-only\|off]` | Confine shell commands (Linux, WSL, macOS) |
+| `/lsp [on\|off]` | Language server checks after edits |
+| `/ps [stop <id>]` | Show or stop background commands |
+| `/copy [code\|prompt]` | Copy the last answer, code block or prompt |
+| `/keys [secure\|plain]` | Choose where API keys are saved |
 | `/update` | Check npm for a newer version of Astra |
 | `/clear` | Clear screen and start a fresh session |
 | `/help` | Display commands and shortcuts |
 | `/exit` | Exit Astra |
 
 - **`Esc`** — Cancel active generation/tool call, deny a pending permission prompt, or close a dialog
-- **`↑` / `↓`** — Cycle through previous prompts
+- **`↑` / `↓`** — Go through earlier prompts: this session's first, then those from other sessions
+- **`Space` after a command** — Show its choices, e.g. `/keys` offers `secure` and `plain`
 - **`Ctrl+C`** — Exit Astra
 
 ## Project Structure
@@ -191,7 +228,10 @@ src/
 │   ├── cost.ts                # Per-model USD cost estimator & formatter
 │   ├── effort.ts              # Provider-aware reasoning effort options
 │   ├── model.ts               # Provider SDK adapter resolution
-│   ├── permissions.ts         # Permission policy & high-risk command/path guards
+│   ├── permissions.ts         # Permission policy, rules & high-risk command/path guards
+│   ├── sandbox.ts             # OS sandbox for shell commands (bubblewrap, sandbox-exec)
+│   ├── processes.ts           # Background commands
+│   ├── subagent.ts            # Shared runner for delegate_research and delegate_task
 │   ├── systemPrompt.ts        # Environment, ASTRA.md/CLAUDE.md, Plan Mode & Project Memory prompt builder
 │   ├── browser/               # Persistent Playwright Chromium session & element-ref snapshots
 │   ├── computer/              # Cross-platform desktop computer use driver
@@ -200,7 +240,8 @@ src/
 ├── cli/                       # Headless one-shot (`astra -p`) runner
 ├── commands/                  # Built-in slash command parser & custom .astra/commands/*.md loader
 ├── components/                # Ink UI components (ResponseView, PermissionPrompt, ConfigWizard, VoiceModePanel, etc.)
-├── config/                    # ~/.astra/config.json, provider registry, GCP Vertex ADC, credential stores
+├── config/                    # ~/.astra/config.json, provider registry, custom base URLs, model catalog, folder trust, credential stores
+├── lsp/                       # Optional language server diagnostics after edits
 ├── hooks/                     # Post-edit / post-write glob hook runner (.astra/hooks.json)
 ├── mcp/                       # Local stdio & HTTP/HTTPS MCP connector manager
 ├── memory/                    # Persistent per-workspace project memory (~/.astra/memory/)
@@ -215,7 +256,8 @@ src/
 
 ```bash
 npm run build          # Strict TypeScript compilation (tsc)
-npm test -- --run      # Run unit test suite (Vitest)
+npm test -- --run      # Run the test suite (Vitest, in a temporary home folder)
+node scripts/update-model-catalog.mjs   # Refresh bundled model sizes and prices (run after a build)
 ```
 
 To release a new version to npm (via [publish.yml](.github/workflows/publish.yml)):

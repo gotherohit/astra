@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { isProjectTrusted } from '../config/trust.js';
 
 export const GLOBAL_MCP_CONFIG_FILE = join(homedir(), '.astra', 'mcp.json');
 
@@ -16,7 +17,7 @@ const StdioMcpServerSchema = z.object({
 
 const HttpMcpServerSchema = z.object({
 	type: z.enum(['http', 'sse']).optional(),
-	url: z.string().url(),
+	url: z.url(),
 	headers: z.record(z.string(), z.string()).optional(),
 	enabled: z.boolean().default(true),
 });
@@ -49,6 +50,8 @@ export interface ResolvedMcpServer {
 	name: string;
 	scope: 'global' | 'project';
 	config: McpServerConfig;
+	/** Project server that must not start until the user trusts this folder. */
+	needsTrust?: boolean;
 }
 
 export function normalizeServerConfig(
@@ -137,6 +140,7 @@ export function getProjectMcpConfigFile(cwd: string): string {
 export function loadMcpServers(
 	cwd: string,
 	globalFile: string = GLOBAL_MCP_CONFIG_FILE,
+	isTrusted: (cwd: string) => boolean = isProjectTrusted,
 ): ResolvedMcpServer[] {
 	const globalServers = readMcpFile(globalFile);
 	const projectServers = readMcpFile(getProjectMcpConfigFile(cwd));
@@ -145,8 +149,11 @@ export function loadMcpServers(
 	for (const [name, config] of Object.entries(globalServers)) {
 		merged.set(name, { name, scope: 'global', config });
 	}
+	const needsTrust = Object.keys(projectServers).length > 0 && !isTrusted(cwd);
 	for (const [name, config] of Object.entries(projectServers)) {
-		merged.set(name, { name, scope: 'project', config });
+		// An untrusted repo must not replace the user's own server of the same name.
+		if (needsTrust && merged.has(name)) continue;
+		merged.set(name, { name, scope: 'project', config, ...(needsTrust ? { needsTrust } : {}) });
 	}
 
 	return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));

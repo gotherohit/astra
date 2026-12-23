@@ -1,6 +1,6 @@
 {
 	"name": "@gotherohit/astra",
-	"version": "0.14.0",
+	"version": "0.15.0",
 	"description": "An agentic terminal UI harness built with React + Ink",
 	"license": "MIT",
 	"type": "module",
@@ -57,11 +57,12 @@
 		"ink-text-input": "^6.0.0",
 		"playwright-core": "^1.66.0",
 		"react": "^18.3.1",
-		"zod": "^3.25.64"
+		"zod": "^4.6.7"
 	},
 	"devDependencies": {
 		"@types/node": "^22.0.0",
 		"@types/react": "^18.3.0",
+		"@xterm/headless": "^6.0.0",
 		"tsx": "^4.19.4",
 		"typescript": "^5.8.3",
 		"vitest": "^4.1.8"

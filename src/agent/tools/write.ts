@@ -36,7 +36,7 @@ export const writeTool: AstraTool<WriteInput> = {
 		} catch (err) {
 			const e = err as NodeJS.ErrnoException;
 			if (e.name === 'AbortError') return 'Error: Write cancelled.';
-			return `Error writing file "${resolvedPath}": ${e.message}`;
+			return `Error: Could not write "${resolvedPath}": ${e.message}`;
 		}
 	},
 };

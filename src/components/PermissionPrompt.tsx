@@ -20,7 +20,9 @@ export function PermissionPrompt({ request, onDecision }: PermissionPromptProps)
 			? []
 			: [
 					{
-						label: `Allow "${request.toolName}" for this session`,
+						label: request.sessionScope
+							? `Allow for this session: ${request.sessionScope}`
+							: `Allow "${request.toolName}" for this session`,
 						value: 'allow-session' as const,
 					},
 				]),

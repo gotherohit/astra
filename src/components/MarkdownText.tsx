@@ -1,5 +1,6 @@
 import { Fragment } from 'react';
 import { Box, Text } from 'ink';
+import { FENCE_RE } from './livePreview.js';
 import { BRAND } from '../theme/brand.js';
 
 interface MarkdownTextProps {
@@ -39,7 +40,7 @@ function splitBlocks(text: string): Block[] {
 
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i] ?? '';
-		const fenceMatch = /^```(\S*)\s*$/.exec(line);
+		const fenceMatch = FENCE_RE.exec(line);
 		if (fenceMatch) {
 			if (!inCode) {
 				flushText();

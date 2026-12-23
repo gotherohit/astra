@@ -1,6 +1,6 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-08T00:00:00Z",
+	"updatedAt": "2026-12-23T00:00:00Z",
 	"providers": {
 		"openai": {
 			"name": "OpenAI",
@@ -32,7 +32,9 @@
 			],
 			"envVar": "ANTHROPIC_API_KEY",
 			"requiresApiKey": true,
-			"addnProviderConfig": { "switchableMidSession": true }
+			"addnProviderConfig": {
+				"switchableMidSession": true
+			}
 		},
 		"google": {
 			"name": "Google Gemini",
@@ -53,8 +55,12 @@
 		},
 		"vertex": {
 			"name": "Google Vertex AI (GCP / ADC)",
-			"authSupported": ["adc"],
-			"authConfig": { "defaultLocation": "global" },
+			"authSupported": [
+				"adc"
+			],
+			"authConfig": {
+				"defaultLocation": "global"
+			},
 			"sdkAdapter": "google-vertex",
 			"models": [
 				"gemini-4-carbon",
@@ -68,7 +74,9 @@
 			],
 			"envVar": "",
 			"requiresApiKey": false,
-			"addnProviderConfig": { "supportsVertexAnthropic": true }
+			"addnProviderConfig": {
+				"supportsVertexAnthropic": true
+			}
 		},
 		"deepseek": {
 			"name": "DeepSeek",
@@ -79,10 +87,40 @@
 			"models": [
 				"deepseek-v4-pro",
 				"deepseek-flash",
-				"deepseek-chat",
-				"deepseek-reasoner"
+				"deepseek-v4-flash"
 			],
 			"envVar": "DEEPSEEK_API_KEY",
+			"requiresApiKey": true,
+			"addnProviderConfig": {}
+		},
+		"zai": {
+			"name": "Z.ai (GLM)",
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "openai-compatible",
+			"baseUrl": "https://api.z.ai/api/paas/v4",
+			"models": [
+				"glm-5.4",
+				"glm-5.3",
+				"glm-5.3-flash",
+				"glm-4.7-flash"
+			],
+			"envVar": "ZAI_API_KEY",
+			"requiresApiKey": true,
+			"addnProviderConfig": {}
+		},
+		"minimax": {
+			"name": "MiniMax",
+			"authSupported": ["apiKey"],
+			"authConfig": {},
+			"sdkAdapter": "anthropic",
+			"baseUrl": "https://api.minimax.io/anthropic/v1",
+			"models": [
+				"MiniMax-M4",
+				"MiniMax-M3",
+				"MiniMax-M3.1-Flash"
+			],
+			"envVar": "MINIMAX_API_KEY",
 			"requiresApiKey": true,
 			"addnProviderConfig": {}
 		},
@@ -143,7 +181,8 @@
 				"anthropic/claude-sonnet-5-5",
 				"openai/gpt-6.2-sol",
 				"google/gemini-4-neon",
-				"deepseek/deepseek-v4-pro"
+				"deepseek/deepseek-v4-pro",
+				"z-ai/glm-5.3:free"
 			],
 			"envVar": "OPENROUTER_API_KEY",
 			"requiresApiKey": true,

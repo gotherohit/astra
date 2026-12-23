@@ -1,3 +1,5 @@
+import type { AgentOutput } from './types.js';
+
 interface ApiErrorLike {
 	statusCode?: number;
 	url?: string;
@@ -17,11 +19,22 @@ interface ApiErrorLike {
 	cause?: unknown;
 }
 
+/** A run that failed after doing real work; `partial` holds everything up to the failure. */
+export class AgentRunError extends Error {
+	constructor(
+		override readonly cause: unknown,
+		readonly partial: AgentOutput,
+	) {
+		super(cause instanceof Error ? cause.message : String(cause));
+		this.name = 'AgentRunError';
+	}
+}
+
 /**
  * Unwraps AI SDK RetryError (`lastError`) to inspect the underlying error.
  */
 function unwrapError(err: unknown): ApiErrorLike {
-	let current = err as ApiErrorLike;
+	let current = (err instanceof AgentRunError ? err.cause : err) as ApiErrorLike;
 	for (let depth = 0; depth < 4; depth++) {
 		if (current && typeof current === 'object' && current.lastError !== undefined) {
 			current = current.lastError as ApiErrorLike;
@@ -148,7 +161,7 @@ export function formatAgentError(err: unknown): string {
 	if (netCode === 'ECONNREFUSED' || detail.startsWith('Cannot connect to API')) {
 		return (
 			`Cannot connect to provider endpoint${target}${netCode ? ` [${netCode}]` : ''}.\n` +
-			`If using Ollama, make sure it is running — or run /config to switch providers.`
+			`If this is Ollama or another local or custom endpoint, check that it is running and its base URL is right (/provider) — or run /config to switch providers.`
 		);
 	}
 	if (netCode === 'ENOTFOUND' || netCode === 'EAI_AGAIN') {
@@ -175,4 +188,15 @@ export function isUnsupportedProviderOptionError(err: unknown): boolean {
 	if (e.statusCode !== 400 && e.statusCode !== 422) return false;
 	const detail = `${extractApiMessage(e) ?? ''} ${e.responseBody ?? ''}`;
 	return UNSUPPORTED_OPTION_PATTERN.test(detail);
+}
+
+const CONTEXT_OVERFLOW_PATTERN =
+	/context[_\s-]?(length|window|limit)|maximum context|prompt is too long|too many (input )?tokens|input (is )?too long|exceeds? (the )?(model'?s? )?(maximum|max)\b.*\btokens?|token count.*exceeds/i;
+
+/** True when the provider refused the request because the conversation is too long for the model. */
+export function isContextOverflowError(err: unknown): boolean {
+	if (typeof err !== 'object' || err === null) return false;
+	const e = unwrapError(err);
+	if (e.statusCode !== 400 && e.statusCode !== 413 && e.statusCode !== 422) return false;
+	return CONTEXT_OVERFLOW_PATTERN.test(`${extractApiMessage(e) ?? ''} ${e.responseBody ?? ''}`);
 }

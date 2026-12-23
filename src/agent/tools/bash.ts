@@ -1,11 +1,15 @@
 import { z } from 'zod';
-import { spawn } from 'node:child_process';
+import { backgroundProcesses } from '../processes.js';
+import { getSandboxSupport } from '../sandbox.js';
+import { killProcessTree, OutputBuffer, spawnShellCommand } from '../shell.js';
 import { resolveToolPath } from './pathUtils.js';
 import type { AstraTool, ToolContext } from './index.js';
 
-const DEFAULT_TIMEOUT_MS = 30_000;
-const MAX_TIMEOUT_MS = 120_000;
-const MAX_CAPTURE_BYTES = 64 * 1024;
+const DEFAULT_TIMEOUT_MS = 120_000;
+const MAX_TIMEOUT_MS = 600_000;
+/** Below the agent's own limit, so this tail-heavy cut is the one the model sees. */
+const MAX_STDOUT_CHARS = 10_000;
+const MAX_STDERR_CHARS = 5_000;
 
 const bashInputSchema = z.object({
 	command: z.string().min(1).describe('Shell command to execute.'),
@@ -20,28 +24,30 @@ const bashInputSchema = z.object({
 		.max(MAX_TIMEOUT_MS)
 		.optional()
 		.describe(`Timeout in milliseconds (default ${DEFAULT_TIMEOUT_MS}, max ${MAX_TIMEOUT_MS}).`),
+	background: z
+		.boolean()
+		.optional()
+		.describe('Start the command and return immediately with an ID. Use for dev servers, watchers and very long jobs, then use `process` to read output or stop it.'),
+	unsandboxed: z
+		.boolean()
+		.optional()
+		.describe('Only when the sandbox blocked something the task needs (network access, writing outside the workspace, git commits): ask the user to run it without the sandbox.'),
 });
 
 type BashInput = z.infer<typeof bashInputSchema>;
 
-function killProcessTree(pid: number | undefined, fallbackKill: () => void): void {
-	if (pid !== undefined && process.platform === 'win32') {
-		try {
-			spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
-			return;
-		} catch {
-			// Fall back to child.kill()
-		}
-	} else if (pid !== undefined && process.platform !== 'win32') {
-		try {
-			// Negative PID kills the entire POSIX process group spawned with detached: true
-			process.kill(-pid, 'SIGTERM');
-			return;
-		} catch {
-			// Fall back to child.kill()
-		}
-	}
-	fallbackKill();
+/** Whether this call will really be confined; drives the permission check. */
+export function isSandboxedCall(input: unknown, sandbox: ToolContext['sandbox']): boolean {
+	if (!sandbox || sandbox === 'off' || !getSandboxSupport().available) return false;
+	return !(typeof input === 'object' && input !== null && (input as BashInput).unsandboxed === true);
+}
+
+function clip(output: string, maxChars: number): string {
+	const text = output.trimEnd();
+	if (text.length <= maxChars) return text;
+	const head = Math.floor(maxChars * 0.3);
+	const tail = maxChars - head;
+	return `${text.slice(0, head)}\n… [${text.length - maxChars} characters omitted] …\n${text.slice(-tail)}`;
 }
 
 export const bashTool: AstraTool<BashInput> = {
@@ -53,71 +59,41 @@ export const bashTool: AstraTool<BashInput> = {
 	readOnly: false,
 	parallelSafe: false,
 	requiresPermission: true,
-	describeCall: ({ command, cwd }) => (cwd ? `[${cwd}] ${command}` : command),
+	describeCall: ({ command, cwd, background, unsandboxed }) =>
+		`${cwd ? `[${cwd}] ` : ''}${command}${background ? ' (background)' : ''}${unsandboxed ? ' (without sandbox)' : ''}`,
 
-	run: async (
-		{ command, cwd: inputCwd, timeoutMs }: BashInput,
-		ctx: ToolContext,
-	): Promise<string> => {
-		const workingDir = inputCwd ? resolveToolPath(inputCwd, ctx.cwd) : ctx.cwd;
+	run: async (input: BashInput, ctx: ToolContext): Promise<string> => {
+		const { command, timeoutMs } = input;
+		const spawnOptions = {
+			cwd: input.cwd ? resolveToolPath(input.cwd, ctx.cwd) : ctx.cwd,
+			workspace: ctx.cwd,
+			sandbox: isSandboxedCall(input, ctx.sandbox) ? ctx.sandbox : ('off' as const),
+		};
+		if (ctx.signal?.aborted) return 'Error: Command cancelled before starting.';
+
+		if (input.background) {
+			const id = backgroundProcesses.start(command, spawnOptions);
+			// Give it a moment so an immediate failure (typo, port in use) is reported right here.
+			const first = await backgroundProcesses.read(id, 1500, ctx.signal);
+			return (
+				`Started in background as ${id} (${first?.status}). ` +
+				`Use process({"action":"output","id":"${id}"}) to read more output.` +
+				(first?.output.trim() ? `\n\nOutput so far:\n${clip(first.output, MAX_STDOUT_CHARS)}` : '')
+			);
+		}
+
 		const effectiveTimeout = Math.min(timeoutMs ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
-
 		return new Promise<string>((resolvePromise) => {
-			if (ctx.signal?.aborted) {
-				resolvePromise('Error: Command cancelled before starting.');
-				return;
-			}
-
-			const child = spawn(command, {
-				cwd: workingDir,
-				shell: true,
-				detached: process.platform !== 'win32',
-				windowsHide: true,
-				stdio: ['ignore', 'pipe', 'pipe'],
-			});
-
-			let stdout = '';
-			let stderr = '';
-			let stdoutTruncated = false;
-			let stderrTruncated = false;
-			let timedOut = false;
-			let aborted = false;
+			const { child, sandboxed } = spawnShellCommand(command, spawnOptions);
+			const stdout = new OutputBuffer();
+			const stderr = new OutputBuffer();
+			let stopReason: 'timeout' | 'aborted' | null = null;
 			let settled = false;
 
-			const appendChunk = (current: string, chunk: Buffer): { text: string; truncated: boolean } => {
-				if (current.length >= MAX_CAPTURE_BYTES) {
-					return { text: current, truncated: true };
-				}
-				const next = current + chunk.toString('utf-8');
-				if (next.length > MAX_CAPTURE_BYTES) {
-					return { text: next.slice(0, MAX_CAPTURE_BYTES), truncated: true };
-				}
-				return { text: next, truncated: false };
-			};
-
-			child.stdout.on('data', (chunk: Buffer) => {
-				const res = appendChunk(stdout, chunk);
-				stdout = res.text;
-				if (res.truncated) stdoutTruncated = true;
-			});
-
-			child.stderr.on('data', (chunk: Buffer) => {
-				const res = appendChunk(stderr, chunk);
-				stderr = res.text;
-				if (res.truncated) stderrTruncated = true;
-			});
-
-			const timer = setTimeout(() => {
-				timedOut = true;
-				killProcessTree(child.pid, () => child.kill('SIGTERM'));
-			}, effectiveTimeout);
-
-			const onAbort = () => {
-				aborted = true;
-				killProcessTree(child.pid, () => child.kill('SIGTERM'));
-			};
-
-			ctx.signal?.addEventListener('abort', onAbort, { once: true });
+			child.stdout?.setEncoding('utf8');
+			child.stderr?.setEncoding('utf8');
+			child.stdout?.on('data', (chunk: string) => stdout.append(chunk));
+			child.stderr?.on('data', (chunk: string) => stderr.append(chunk));
 
 			const finish = (text: string) => {
 				if (settled) return;
@@ -126,37 +102,43 @@ export const bashTool: AstraTool<BashInput> = {
 				ctx.signal?.removeEventListener('abort', onAbort);
 				resolvePromise(text);
 			};
-
-			child.on('error', (err) => {
-				finish(`Error executing command: ${err.message}`);
-			});
-
-			child.on('close', (code) => {
+			const report = (code: number | null) => {
 				const sections: string[] = [];
-				if (aborted) {
+				if (stopReason === 'aborted') {
 					sections.push('Status: cancelled by user');
-				} else if (timedOut) {
-					sections.push(`Status: timed out after ${effectiveTimeout}ms`);
+				} else if (stopReason === 'timeout') {
+					sections.push(
+						`Status: timed out after ${effectiveTimeout}ms. For servers and watchers use background: true.`,
+					);
 				} else {
 					sections.push(`Exit code: ${code ?? 'unknown'}`);
 				}
-
-				if (stdout.trim() !== '') {
+				const out = clip(stdout.toString(), MAX_STDOUT_CHARS);
+				const err = clip(stderr.toString(), MAX_STDERR_CHARS);
+				if (out.trim() !== '') sections.push(`STDOUT:\n${out}`);
+				if (err.trim() !== '') sections.push(`STDERR:\n${err}`);
+				if (out.trim() === '' && err.trim() === '') sections.push('(no output)');
+				if (sandboxed && code !== 0 && stopReason === null) {
 					sections.push(
-						`STDOUT:\n${stdout.trimEnd()}${stdoutTruncated ? '\n… [stdout truncated]' : ''}`,
+						'(Ran in the sandbox: no network, writes only inside the workspace, .git and .astra read-only. ' +
+							'If that caused the failure, retry with unsandboxed: true to ask the user.)',
 					);
 				}
-				if (stderr.trim() !== '') {
-					sections.push(
-						`STDERR:\n${stderr.trimEnd()}${stderrTruncated ? '\n… [stderr truncated]' : ''}`,
-					);
-				}
-				if (stdout.trim() === '' && stderr.trim() === '') {
-					sections.push('(no output)');
-				}
-
 				finish(sections.join('\n\n'));
-			});
+			};
+
+			const stop = (reason: 'timeout' | 'aborted') => {
+				stopReason = reason;
+				killProcessTree(child);
+				// A grandchild can hold the pipes open; do not wait for it forever.
+				setTimeout(() => report(null), 5000).unref();
+			};
+			const onAbort = () => stop('aborted');
+			const timer = setTimeout(() => stop('timeout'), effectiveTimeout);
+			ctx.signal?.addEventListener('abort', onAbort, { once: true });
+
+			child.on('error', (err) => finish(`Error: could not run command: ${err.message}`));
+			child.on('close', (code) => report(code));
 		});
 	},
 };

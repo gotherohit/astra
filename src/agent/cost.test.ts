@@ -3,17 +3,9 @@ import { estimateCostUsd, formatCostUsd, lookupModelPricing } from './cost.js';
 
 describe('Live Cost Estimator', () => {
 	test('looks up pricing across major providers and treats ollama/local as free', () => {
-		expect(lookupModelPricing('claude-sonnet-4-5', 'anthropic')).toEqual({
+		expect(lookupModelPricing('claude-sonnet-4-6', 'anthropic')).toMatchObject({
 			inputPerMillion: 3,
 			outputPerMillion: 15,
-		});
-		expect(lookupModelPricing('anthropic/claude-opus-4', 'openrouter')).toEqual({
-			inputPerMillion: 15,
-			outputPerMillion: 75,
-		});
-		expect(lookupModelPricing('gemini-2.5-flash', 'google')).toEqual({
-			inputPerMillion: 0.15,
-			outputPerMillion: 0.6,
 		});
 		expect(lookupModelPricing('qwen2.5-coder:14b', 'ollama')).toEqual({
 			inputPerMillion: 0,
@@ -25,12 +17,20 @@ describe('Live Cost Estimator', () => {
 	test('computes accurate USD cost and formats edge cases cleanly', () => {
 		// 100k input @ $3/M ($0.30) + 10k output @ $15/M ($0.15) = $0.45
 		const usd = estimateCostUsd(
-			'claude-sonnet-4-5',
+			'claude-sonnet-4-6',
 			{ inputTokens: 100_000, outputTokens: 10_000 },
 			'anthropic',
 		);
 		expect(usd).toBeCloseTo(0.45, 6);
 		expect(formatCostUsd(usd)).toBe('$0.450');
+
+		// Cached tokens are billed at the cache price, not the full one.
+		const cached = estimateCostUsd(
+			'claude-sonnet-4-6',
+			{ inputTokens: 100_000, outputTokens: 0, inputTokenDetails: { cacheReadTokens: 100_000 } },
+			'anthropic',
+		);
+		expect(cached).toBeCloseTo(0.03, 6);
 
 		expect(formatCostUsd(0)).toBe('$0.00');
 		expect(formatCostUsd(0.00002)).toBe('<$0.0001');

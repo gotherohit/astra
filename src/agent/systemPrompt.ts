@@ -1,19 +1,24 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
 import { formatMemoryForPrompt, loadProjectMemory } from '../memory/index.js';
+import type { SandboxMode } from '../config/config.js';
+import { getShell } from './shell.js';
 
 export interface SystemPromptContext {
 	cwd?: string;
 	now?: Date;
 	planMode?: boolean;
+	/** Active shell sandbox, when one is really in effect. */
+	sandbox?: SandboxMode;
 	includeProjectInstructions?: boolean;
 	includeProjectMemory?: boolean;
 	connectedMcpServers?: Array<{ name: string; toolCount: number }>;
 	availableSkills?: Array<{ name: string; description: string }>;
 }
 
-const MAX_PROJECT_INSTRUCTIONS_CHARS = 4_000;
-const PROJECT_INSTRUCTION_FILES = ['ASTRA.md', 'CLAUDE.md', 'GEMINI.md'];
+const MAX_PROJECT_INSTRUCTIONS_CHARS = 32_000;
+const PROJECT_INSTRUCTION_FILES = ['ASTRA.md', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md'];
 
 const BASE_PERSONA = `You are Astra, a capable, security-conscious terminal AI agent for coding and research.
 
@@ -21,38 +26,64 @@ Guidelines:
 - Be concise, accurate, and direct. Do not invent file paths, APIs, or command output.
 - Explore before editing: use \`glob\`, \`grep\`, and \`read\` to understand the codebase first.
 - Prefer \`edit\` for targeted changes to existing files and \`write\` for creating new files.
-- Use \`bash\` to run builds, tests, linters, and git commands—not as a substitute for reading or editing files.
+- Use \`bash\` to run builds, tests, linters, and git commands—not as a substitute for reading or editing files. Start dev servers and watchers with \`background: true\` and manage them with \`process\`.
 - For web research, prefer \`web_search\` to discover relevant pages and \`web_fetch\` to read static docs/articles cleanly without launching a browser.
 - Use \`browser\` only when a site requires live JS rendering, clicking, form filling, login, or visual inspection (prefer \`snapshot\` with element refs \`[e1]\` before \`screenshot\` to save tokens).
 - Use \`computer\` only when interacting with native desktop apps outside the browser; always capture a \`screenshot\` first so coordinates match.
 - If a user denies a tool permission, respect their decision and ask or suggest an alternative.`;
 
-export function loadProjectInstructions(cwd: string): { filename: string; content: string } | null {
-	for (const filename of PROJECT_INSTRUCTION_FILES) {
-		const fullPath = join(cwd, filename);
-		if (!existsSync(fullPath)) continue;
-		try {
-			const raw = readFileSync(fullPath, 'utf-8').trim();
+export interface ProjectInstructions {
+	filename: string;
+	content: string;
+}
+
+/** From the git root down to `cwd`, so the most specific file comes last and wins. */
+function instructionDirs(cwd: string): string[] {
+	const dirs: string[] = [];
+	for (let dir = cwd; ; dir = dirname(dir)) {
+		dirs.unshift(dir);
+		if (existsSync(join(dir, '.git'))) return dirs;
+		if (dirname(dir) === dir) return [cwd]; // not a git repo: only this folder counts
+	}
+}
+
+/**
+ * Loads instruction files: the user's own `~/.astra/AGENTS.md`, then one per folder
+ * (ASTRA.md, else AGENTS.md, CLAUDE.md or GEMINI.md) between the git root and `cwd`.
+ */
+export function loadProjectInstructions(cwd: string): ProjectInstructions[] {
+	const root = resolve(cwd);
+	const candidates = [
+		[join(homedir(), '.astra', 'AGENTS.md')],
+		...instructionDirs(root).map((dir) => PROJECT_INSTRUCTION_FILES.map((f) => join(dir, f))),
+	];
+	const found: ProjectInstructions[] = [];
+	let remaining = MAX_PROJECT_INSTRUCTIONS_CHARS;
+	// Nearest first, so an oversized parent file is what gets cut.
+	for (const paths of candidates.reverse()) {
+		for (const path of paths) {
+			let raw: string;
+			try {
+				raw = readFileSync(path, 'utf-8').trim();
+			} catch {
+				continue;
+			}
 			if (raw === '') continue;
-			const content =
-				raw.length > MAX_PROJECT_INSTRUCTIONS_CHARS
-					? raw.slice(0, MAX_PROJECT_INSTRUCTIONS_CHARS) + '\n… [project instructions truncated]'
-					: raw;
-			return { filename, content };
-		} catch {
-			continue;
+			if (remaining > 0) {
+				const content =
+					raw.length > remaining ? `${raw.slice(0, remaining)}\n… [project instructions truncated]` : raw;
+				remaining -= content.length;
+				found.unshift({ filename: relative(root, path).replace(/\\/g, '/'), content });
+			}
+			break;
 		}
 	}
-	return null;
+	return found;
 }
 
 export function buildSystemPrompt(context: SystemPromptContext = {}): string {
 	const cwd = context.cwd ?? process.cwd();
 	const now = context.now ?? new Date();
-	const shell =
-		process.platform === 'win32'
-			? process.env.ComSpec ?? 'cmd.exe'
-			: process.env.SHELL ?? '/bin/sh';
 
 	const sections: string[] = [
 		BASE_PERSONA,
@@ -60,7 +91,7 @@ export function buildSystemPrompt(context: SystemPromptContext = {}): string {
 			'Environment:',
 			`- Working directory: ${cwd}`,
 			`- OS: ${process.platform}`,
-			`- Shell: ${shell}`,
+			`- Shell used by \`bash\`: ${getShell().label}`,
 			`- Date: ${now.toDateString()}`,
 		].join('\n'),
 	];
@@ -80,6 +111,14 @@ export function buildSystemPrompt(context: SystemPromptContext = {}): string {
 			.map((s) => `- ${s.name}: ${s.description.slice(0, 120)}`);
 		sections.push(
 			`Available Skills (call \`load_skill\` with the skill name when relevant to the user's task):\n${lines.join('\n')}`,
+		);
+	}
+
+	if (context.sandbox && context.sandbox !== 'off') {
+		sections.push(
+			`Shell sandbox: ${context.sandbox}. Commands have no network access and ` +
+				(context.sandbox === 'workspace-write' ? 'can write only inside the workspace' : 'cannot write files') +
+				'. If a command fails because of that, retry it with `unsandboxed: true` so the user can approve it.',
 		);
 	}
 
@@ -105,9 +144,8 @@ export function buildSystemPrompt(context: SystemPromptContext = {}): string {
 	}
 
 	if (context.includeProjectInstructions !== false) {
-		const instructions = loadProjectInstructions(cwd);
-		if (instructions !== null) {
-			sections.push(`Project Instructions (${instructions.filename}):\n${instructions.content}`);
+		for (const { filename, content } of loadProjectInstructions(cwd)) {
+			sections.push(`Project Instructions (${filename}):\n${content}`);
 		}
 	}
 

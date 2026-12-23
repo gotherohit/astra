@@ -353,6 +353,12 @@ export class McpManager {
 			};
 		}
 
+		if (server.needsTrust) {
+			const error = 'Not started: this folder is not trusted yet. Run /trust to review and allow it.';
+			this.appendLog(server.name, error);
+			return { ...baseStatus, state: 'error', toolCount: 0, toolNames: [], error, logs: this.getServerLogs(server.name) };
+		}
+
 		try {
 			this.appendLog(
 				server.name,

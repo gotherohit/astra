@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { modelMessageSchema, type ModelMessage } from 'ai';
+import { stripBinaries } from '../agent/context.js';
 import { createHash } from 'node:crypto';
 import {
 	existsSync,
@@ -11,6 +13,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { isWorthSaving } from '../agent/notices.js';
 import type { ConversationTurn, Segment, SessionUsage } from '../agent/types.js';
 
 const DEFAULT_SESSIONS_ROOT = join(homedir(), '.astra', 'sessions');
@@ -21,7 +24,8 @@ const SegmentSchema = z.discriminatedUnion('type', [
 	z.object({
 		type: z.literal('tool-call'),
 		toolName: z.string(),
-		input: z.unknown(),
+		// JSON drops the key when a model sent no input at all; the session must still load.
+		input: z.unknown().optional(),
 		summary: z.string().optional(),
 	}),
 	z.object({
@@ -48,6 +52,9 @@ const SerializedTurnSchema = z.object({
 	durationMs: z.number().optional(),
 	timestamp: z.string(),
 	isSystemNotice: z.boolean().optional(),
+	modelMessages: z.array(z.unknown()).optional(),
+	modelRef: z.string().optional(),
+	costUsd: z.number().optional(),
 });
 
 const SessionUsageSchema = z.object({
@@ -55,6 +62,8 @@ const SessionUsageSchema = z.object({
 	outputTokens: z.number(),
 	totalTokens: z.number(),
 	turns: z.number(),
+	cachedInputTokens: z.number().optional(),
+	costUsd: z.number().optional(),
 });
 
 const SessionRecordSchema = z.object({
@@ -177,7 +186,7 @@ export function saveSession(
 		updatedAt: nowIso,
 		...(session.compactedSummary ? { compactedSummary: session.compactedSummary } : {}),
 		usage: session.usage,
-		turns: session.turns.map((t) => ({
+		turns: session.turns.filter(isWorthSaving).map((t) => ({
 			id: t.id,
 			userPrompt: t.userPrompt,
 			agentResponse: t.agentResponse,
@@ -194,6 +203,9 @@ export function saveSession(
 			...(t.durationMs !== undefined ? { durationMs: t.durationMs } : {}),
 			timestamp: t.timestamp.toISOString(),
 			...(t.isSystemNotice ? { isSystemNotice: true } : {}),
+			...(t.modelMessages ? { modelMessages: stripBinaries(t.modelMessages) } : {}),
+			...(t.modelRef ? { modelRef: t.modelRef } : {}),
+			...(t.costUsd !== undefined ? { costUsd: t.costUsd } : {}),
 		})),
 	};
 
@@ -252,6 +264,12 @@ export function listSessions(
 	return summaries.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
 }
 
+/** Drops the detailed record if any part is unreadable; the turn then replays as a summary. */
+function restoreMessages(raw: unknown[] | undefined): ModelMessage[] | undefined {
+	if (!raw || !raw.every((m) => modelMessageSchema.safeParse(m).success)) return undefined;
+	return raw as ModelMessage[];
+}
+
 export function loadSession(
 	cwd: string,
 	sessionId: string,
@@ -282,6 +300,9 @@ export function loadSession(
 				durationMs: t.durationMs,
 				timestamp: new Date(t.timestamp),
 				isSystemNotice: t.isSystemNotice,
+				modelMessages: restoreMessages(t.modelMessages),
+				modelRef: t.modelRef,
+				costUsd: t.costUsd,
 			})),
 		};
 	} catch {

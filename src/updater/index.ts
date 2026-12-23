@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -204,8 +204,11 @@ export function getUninstallCommand(
 	}
 }
 
+/** Astra Live is a separate app that keeps its own files (live-config.json, live-sessions/, runtime/) here. */
+const isAstraLiveFile = (name: string) => name.startsWith('live-') || name === 'runtime';
+
 /**
- * Safely deletes Astra's local data directory (`~/.astra`).
+ * Safely deletes Astra's local data directory (`~/.astra`), leaving Astra Live's files alone.
  * Refuses any directory whose basename is not `.astra` as a safety guard.
  */
 export function purgeAstraDataDir(dataDir: string = join(homedir(), '.astra')): boolean {
@@ -215,7 +218,14 @@ export function purgeAstraDataDir(dataDir: string = join(homedir(), '.astra')): 
 	if (!existsSync(dataDir)) {
 		return false;
 	}
-	rmSync(dataDir, { recursive: true, force: true });
+	const names = readdirSync(dataDir);
+	if (!names.some(isAstraLiveFile)) {
+		rmSync(dataDir, { recursive: true, force: true });
+		return true;
+	}
+	for (const name of names) {
+		if (!isAstraLiveFile(name)) rmSync(join(dataDir, name), { recursive: true, force: true });
+	}
 	return true;
 }
 
@@ -330,7 +340,11 @@ export async function runSelfUninstall(
 	if (shouldPurge && hasDataDir) {
 		try {
 			purgeAstraDataDir(dataDir);
-			console.log(`✓ Removed local data directory: ${dataDir}`);
+			console.log(
+				existsSync(dataDir)
+					? `✓ Removed Astra's data in ${dataDir}. Astra Live's own files were kept.`
+					: `✓ Removed local data directory: ${dataDir}`,
+			);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			console.error(`Warning: Could not remove ${dataDir}: ${msg}`);
