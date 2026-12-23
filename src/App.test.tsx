@@ -127,7 +127,7 @@ test.each([
 	['/lsp', 'Language server checks: off'],
 	['/ps', 'No background commands.'],
 	['/keys', 'No API keys are saved yet'],
-	['/keys secure', 'Astra Live is one of them'],
+	['/keys secure', '0.1.0-beta.12'],
 	['/provider list', 'my-server'],
 	['/effort', 'Reasoning effort:'],
 	['/trust', 'This folder is trusted'],

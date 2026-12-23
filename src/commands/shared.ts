@@ -256,7 +256,7 @@ async function keysCommand(action: string, rest: string): Promise<string> {
 	if (action === 'secure' && rest.toLowerCase() !== 'confirm') {
 		return [
 			'This moves your saved API keys out of `~/.astra/astra-cred.json` into the secure storage of your operating system.',
-			'- Other tools that read that file will stop finding the keys. **Astra Live is one of them**: after this, enter its keys in Astra Live itself or set them as environment variables.',
+			'- Other tools that read that file will stop finding the keys. **Astra Live** still finds them from version 0.1.0-beta.12; update an older one first.',
 			'- `/keys plain` moves everything back.',
 			'',
 			'To continue: `/keys secure confirm`',

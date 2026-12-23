@@ -2541,8 +2541,8 @@ $('keyStorageBtn').addEventListener('click', () => {
     void safetyCommand('keys', 'plain');
   } else if (confirm(
     'Move your API keys into the secure storage of your operating system?\n\n' +
-    'Other tools that read ~/.astra/astra-cred.json will stop finding them. Astra Live is one of them: ' +
-    'you would enter its keys in Astra Live itself or set them as environment variables.\n\n' +
+    'Other tools that read ~/.astra/astra-cred.json will stop finding them. ' +
+    'Astra Live still finds them from version 0.1.0-beta.12; update an older one first.\n\n' +
     'You can move them back at any time.'
   )) {
     void safetyCommand('keys', 'secure confirm');
