@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -35,7 +35,8 @@ class FakeStdout extends EventEmitter {
 }
 
 const plain = (s: string) => s.replace(/\u001B\[[0-9;?]*[A-Za-z]/g, '');
-const cwd = mkdtempSync(join(tmpdir(), 'astra-tui-'));
+// The real path, because that is what Astra gets: on macOS the temp folder is a link.
+const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), 'astra-tui-')));
 const previousCwd = process.cwd();
 let mock: Awaited<ReturnType<typeof startMockProvider>>;
 let stdin: FakeStdin;
