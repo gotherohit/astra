@@ -16,3 +16,8 @@ for (const name of Object.keys(process.env)) {
 afterAll(() => {
 	rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 });
+
+// On a CI server Ink draws only finished output, which would leave the screen tests blank.
+for (const key of Object.keys(process.env)) {
+	if (key === 'CI' || key === 'CONTINUOUS_INTEGRATION' || key.startsWith('CI_')) delete process.env[key];
+}
